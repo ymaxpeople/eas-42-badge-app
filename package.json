@@ -1,0 +1,29 @@
+{
+  "name": "eas-42-badge-app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "42 Chain テストネット EAS バッジ発行・閲覧（最小 Web 画面、ローカル専用）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && vite build",
+    "preview": "vite preview",
+    "relay": "tsx scripts/relay.ts",
+    "test": "vitest run tests/encoding.test.ts tests/eip712.test.ts tests/payload-vector.test.ts",
+    "test:live": "vitest run tests/live-read.test.ts",
+    "test:fork": "tsx tests/fork-e2e.ts",
+    "shot": "tsx scripts/screenshot.ts"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "puppeteer-core": "^23.11.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}
