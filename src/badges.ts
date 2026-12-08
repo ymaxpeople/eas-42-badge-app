@@ -21,6 +21,7 @@ import {
 } from "./chain";
 import { easAbi, proxyAbi } from "./abi";
 import { decodeBadgeData, type BadgeData } from "./schema";
+import { badgeStatus, type BadgeStatus } from "./expiry";
 
 export const ATTESTED_EVENT = parseAbiItem(
   "event Attested(address indexed recipient, address indexed attester, bytes32 uid, bytes32 indexed schemaUID)",
@@ -41,6 +42,7 @@ export type Badge = {
   revocationTime: bigint;
   revoked: boolean;
   expired: boolean;
+  status: BadgeStatus;
   revocable: boolean;
   refUID: Hex;
   data: BadgeData | null;
@@ -149,7 +151,18 @@ export async function fetchAttestedLogs(
   if (prefer === "rpc") return { logs: await fetchAttestedLogsViaRpc(recipient, client), source: "rpc" };
   if (prefer === "blockscout") {
     try {
-      return { logs: await fetchAttestedLogsViaBlockscout(recipient), source: "blockscout" };
+      const bs = await fetchAttestedLogsViaBlockscout(recipient);
+      // Blockscout のインデックスは数秒〜遅れることがあるため、直近 1 チャンク分は RPC で補完して UID で統合する。
+      try {
+        const latest = await client.getBlockNumber();
+        const from = latest > RPC_LOG_RANGE_LIMIT - 1n ? latest - (RPC_LOG_RANGE_LIMIT - 1n) : 0n;
+        const recent = await fetchAttestedLogsViaRpc(recipient, client, from > EAS_DEPLOY_BLOCK ? from : EAS_DEPLOY_BLOCK);
+        const known = new Set(bs.map((l) => l.uid.toLowerCase()));
+        for (const l of recent) if (!known.has(l.uid.toLowerCase())) bs.push(l);
+      } catch {
+        /* 補完に失敗しても Blockscout の結果だけで続行 */
+      }
+      return { logs: bs, source: "blockscout" };
     } catch (err) {
       const logs = await fetchAttestedLogsViaRpc(recipient, client);
       return { logs, source: "rpc", fallbackReason: (err as Error).message };
@@ -163,9 +176,11 @@ export async function loadBadges(
   recipient: Address,
   client: PublicClient,
   prefer: LogSource = "blockscout",
+  /** 現在時刻（Unix 秒）。省略時は端末時刻。テスト用。 */
+  nowSecOverride?: number,
 ): Promise<{ badges: Badge[]; source: LogSource; fallbackReason?: string }> {
   const { logs, source, fallbackReason } = await fetchAttestedLogs(recipient, client, prefer);
-  const now = BigInt(Math.floor(Date.now() / 1000));
+  const now = BigInt(nowSecOverride ?? Math.floor(Date.now() / 1000));
   const seen = new Set<string>();
   const badges: Badge[] = [];
   for (const log of logs) {
@@ -203,7 +218,8 @@ export async function loadBadges(
     } catch {
       data = null;
     }
-    const revoked = att.revocationTime !== 0n;
+    const status = badgeStatus(att, now);
+    const revoked = status === "revoked";
     const expired = att.expirationTime !== 0n && att.expirationTime <= now;
     badges.push({
       uid: att.uid,
@@ -216,6 +232,7 @@ export async function loadBadges(
       revocationTime: att.revocationTime,
       revoked,
       expired,
+      status,
       revocable: att.revocable,
       refUID: att.refUID,
       data,

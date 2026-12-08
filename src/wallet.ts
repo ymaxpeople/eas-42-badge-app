@@ -1,3 +1,4 @@
+import { AppError } from "./errors";
 import { createWalletClient, custom, type Address, type WalletClient } from "viem";
 import { TESTNET_CHAIN_ID, TESTNET_CHAIN_ID_HEX, testnetChain, walletAddChainParams } from "./chain";
 
@@ -24,10 +25,10 @@ export async function connectWallet(): Promise<{
 }> {
   const provider = getProvider();
   if (!provider) {
-    throw new Error("ウォレットが見つかりません。MetaMask などの EIP-1193 対応ウォレットをインストールしてください。");
+    throw new AppError("wallet-not-found", "ウォレットが見つかりません。MetaMask などの EIP-1193 対応ウォレットをインストールしてください。");
   }
   const accounts = (await provider.request({ method: "eth_requestAccounts" })) as string[];
-  if (!accounts?.length) throw new Error("アカウントが拒否されました。");
+  if (!accounts?.length) throw new AppError("accounts-rejected", "アカウントが拒否されました。");
   await ensureChain(provider);
   const walletClient = walletClientFor(provider, accounts[0] as Address);
   return { address: accounts[0] as Address, walletClient, provider };
@@ -58,7 +59,8 @@ export async function ensureChain(provider: EthereumProvider): Promise<void> {
       });
       return;
     }
-    throw new Error(`Infinite Drive テストネット（chainId ${TESTNET_CHAIN_ID}）への切り替えに失敗しました。ウォレットでチェーンを追加してください。`);
+    if (code === 4001) throw new AppError("wallet-rejected", "ウォレットで拒否されました。");
+    throw new AppError("switch-failed", `42 Chain テストネット（chainId ${TESTNET_CHAIN_ID}）への切り替えに失敗しました。ウォレットでチェーンを追加してください。`, { chainId: TESTNET_CHAIN_ID });
   }
 }
 
@@ -79,4 +81,35 @@ export function watchWallet(
     provider.removeListener?.("accountsChanged", onAcc);
     provider.removeListener?.("chainChanged", onChain);
   };
+}
+
+/** eth_signTypedData_v4 を直接呼ぶ（EIP712Domain 型も付ける）。bigint は 10 進文字列にする。 */
+export async function signTypedDataV4(
+  provider: EthereumProvider,
+  account: Address,
+  typed: {
+    domain: { name: string; version: string; chainId: number; verifyingContract: Address };
+    types: Record<string, readonly { name: string; type: string }[]>;
+    primaryType: string;
+    message: Record<string, unknown>;
+  },
+): Promise<`0x${string}`> {
+  const json = JSON.stringify(
+    {
+      types: {
+        EIP712Domain: [
+          { name: "name", type: "string" },
+          { name: "version", type: "string" },
+          { name: "chainId", type: "uint256" },
+          { name: "verifyingContract", type: "address" },
+        ],
+        ...typed.types,
+      },
+      primaryType: typed.primaryType,
+      domain: typed.domain,
+      message: typed.message,
+    },
+    (_k, v) => (typeof v === "bigint" ? v.toString() : v),
+  );
+  return (await provider.request({ method: "eth_signTypedData_v4", params: [account, json] })) as `0x${string}`;
 }

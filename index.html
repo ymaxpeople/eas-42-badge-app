@@ -3,12 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>42 EAS バッジ — 発行・閲覧（テストネット）</title>
-    <meta name="description" content="42 Chain テストネットの EAS でイベント参加バッジを発行・閲覧する最小ツール（ローカル専用）。" />
+    <meta name="theme-color" content="#0b0e11" />
+    <title>42 バッジ — 発行・閲覧（テストネット）</title>
+    <meta name="description" content="42 Chain テストネットでイベント参加バッジを発行・閲覧・取り消しする最小ツール（ローカル専用）。" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   </head>
   <body>
     <div id="app"></div>
+    <div id="modal-root"></div>
+    <div id="sr-live" class="sr-only" aria-live="polite"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -235,6 +235,172 @@ export function payloadDomain(p: DelegatedAttestPayload): ProxyDomain {
   };
 }
 
+
+// ---------------------------------------------------------------- Revoke（EIP712Proxy.revokeByDelegation）
+
+/**
+ * 出典: EIP712Proxy.sol
+ *   REVOKE_PROXY_TYPEHASH = keccak256("Revoke(address revoker,bytes32 schema,bytes32 uid,uint256 value,uint64 deadline)")
+ * proxy は _attesters[uid]（= 元の署名者）と revoker の一致を要求する（元の発行者だけが取り消せる）。
+ */
+export const PROXY_REVOKE_TYPE_STRING =
+  "Revoke(address revoker,bytes32 schema,bytes32 uid,uint256 value,uint64 deadline)";
+
+export const PROXY_REVOKE_TYPES = {
+  Revoke: [
+    { name: "revoker", type: "address" },
+    { name: "schema", type: "bytes32" },
+    { name: "uid", type: "bytes32" },
+    { name: "value", type: "uint256" },
+    { name: "deadline", type: "uint64" },
+  ],
+} as const;
+
+export type ProxyRevokeMessage = {
+  revoker: Address;
+  schema: Hex;
+  uid: Hex;
+  value: bigint;
+  deadline: bigint;
+};
+
+export function proxyRevokeTypedData(domain: ProxyDomain, message: ProxyRevokeMessage) {
+  return {
+    domain: {
+      name: domain.name,
+      version: domain.version,
+      chainId: domain.chainId,
+      verifyingContract: domain.verifyingContract,
+    },
+    types: PROXY_REVOKE_TYPES,
+    primaryType: "Revoke" as const,
+    message,
+  };
+}
+
+export function computeProxyRevokeTypeHash(): Hex {
+  return keccak256(toBytes(PROXY_REVOKE_TYPE_STRING));
+}
+
+export function hashProxyRevoke(domain: ProxyDomain, message: ProxyRevokeMessage): Hex {
+  return hashTypedData(proxyRevokeTypedData(domain, message));
+}
+
+export async function recoverProxyRevokeSigner(
+  domain: ProxyDomain,
+  message: ProxyRevokeMessage,
+  signature: Hex,
+): Promise<Address> {
+  return recoverTypedDataAddress({ ...proxyRevokeTypedData(domain, message), signature });
+}
+
+export const REVOKE_PAYLOAD_TYPE = "eas-42-eip712proxy-delegated-revoke" as const;
+
+export type DelegatedRevokePayload = {
+  type: typeof REVOKE_PAYLOAD_TYPE;
+  version: 1;
+  chainId: number;
+  proxy: Address;
+  domain: { name: string; version: string; chainId: number; verifyingContract: Address };
+  message: {
+    revoker: Address;
+    schema: Hex;
+    uid: Hex;
+    value: string;
+    deadline: string;
+  };
+  signature: { v: number; r: Hex; s: Hex };
+  createdAt?: string;
+};
+
+export function buildRevokePayload(args: {
+  domain: ProxyDomain;
+  message: ProxyRevokeMessage;
+  signature: Hex;
+  now?: Date;
+}): DelegatedRevokePayload {
+  const m = args.message;
+  return {
+    type: REVOKE_PAYLOAD_TYPE,
+    version: 1,
+    chainId: args.domain.chainId,
+    proxy: args.domain.verifyingContract,
+    domain: { ...args.domain },
+    message: {
+      revoker: m.revoker,
+      schema: m.schema,
+      uid: m.uid,
+      value: m.value.toString(),
+      deadline: m.deadline.toString(),
+    },
+    signature: splitSignature(args.signature),
+    createdAt: (args.now ?? new Date()).toISOString(),
+  };
+}
+
+/** JSON を読み込み、形式を検証して取り消しペイロードを返す。 */
+export function parseRevokePayload(input: unknown): DelegatedRevokePayload {
+  req(isObj(input), "オブジェクトではありません");
+  const p = input as Record<string, unknown>;
+  req(p.type === REVOKE_PAYLOAD_TYPE, `type が "${REVOKE_PAYLOAD_TYPE}" ではありません`);
+  req(p.version === 1, "version が 1 ではありません");
+  req(isObj(p.domain), "domain がありません");
+  const d = p.domain as Record<string, unknown>;
+  req(typeof d.name === "string" && typeof d.version === "string", "domain.name/version が文字列ではありません");
+  req(typeof d.chainId === "number", "domain.chainId が数値ではありません");
+  req(typeof d.verifyingContract === "string" && ADDR.test(d.verifyingContract), "domain.verifyingContract が不正です");
+  req(isObj(p.message), "message がありません");
+  const m = p.message as Record<string, unknown>;
+  req(typeof m.revoker === "string" && ADDR.test(m.revoker), "message.revoker が不正です");
+  req(typeof m.schema === "string" && HEX32.test(m.schema), "message.schema が不正です");
+  req(typeof m.uid === "string" && HEX32.test(m.uid), "message.uid が不正です");
+  for (const k of ["value", "deadline"]) {
+    req(typeof m[k] === "string" && UINT.test(m[k] as string), `message.${k} が 10 進文字列ではありません`);
+  }
+  req(isObj(p.signature), "signature がありません");
+  const s = p.signature as Record<string, unknown>;
+  req(s.v === 27 || s.v === 28 || s.v === 0 || s.v === 1, "signature.v が不正です");
+  req(typeof s.r === "string" && HEX32.test(s.r), "signature.r が不正です");
+  req(typeof s.s === "string" && HEX32.test(s.s), "signature.s が不正です");
+  if (p.chainId !== undefined) req(p.chainId === d.chainId, "chainId と domain.chainId が一致しません");
+  if (typeof p.proxy === "string") {
+    req(p.proxy.toLowerCase() === String(d.verifyingContract).toLowerCase(), "proxy と domain.verifyingContract が一致しません");
+  }
+  return input as DelegatedRevokePayload;
+}
+
+export function revokePayloadMessage(p: DelegatedRevokePayload): ProxyRevokeMessage {
+  return {
+    revoker: p.message.revoker,
+    schema: p.message.schema,
+    uid: p.message.uid,
+    value: BigInt(p.message.value),
+    deadline: BigInt(p.message.deadline),
+  };
+}
+
+export function revokePayloadDomain(p: DelegatedRevokePayload): ProxyDomain {
+  return {
+    name: p.domain.name,
+    version: p.domain.version,
+    chainId: p.domain.chainId,
+    verifyingContract: p.domain.verifyingContract,
+  };
+}
+
+export type AnyPayload =
+  | { kind: "attest"; payload: DelegatedAttestPayload }
+  | { kind: "revoke"; payload: DelegatedRevokePayload };
+
+/** type フィールドで発行 / 取り消しを判別して検証する（リレイヤーが使う）。 */
+export function parseAnyPayload(input: unknown): AnyPayload {
+  req(isObj(input), "オブジェクトではありません");
+  const t = (input as Record<string, unknown>).type;
+  if (t === PAYLOAD_TYPE) return { kind: "attest", payload: parsePayload(input) };
+  if (t === REVOKE_PAYLOAD_TYPE) return { kind: "revoke", payload: parseRevokePayload(input) };
+  throw new Error(`ペイロード不正: 未対応の type です（"${PAYLOAD_TYPE}" か "${REVOKE_PAYLOAD_TYPE}"）`);
+}
+
 export const EXPECTED = {
   chainId: TESTNET_CHAIN_ID,
   proxy: EIP712_PROXY_ADDRESS,

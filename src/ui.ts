@@ -1,0 +1,335 @@
+/**
+ * 画面部品（HTML 文字列を返す関数）。DOM・state には触れない。ユーザー入力・オンチェーンの値は必ず esc() を通す。
+ * 文言は辞書（src/locales/*.ts）から t() で引く。オンチェーンの値（イベント名・カテゴリ・説明）、アドレス、UID、Tx は翻訳しない。
+ * 見た目は src/style.css（CSS 変数）側で決まる。マークアップの構造とクラス名はここに集約している。
+ */
+import { addressUrl, txUrl } from "./chain";
+import type { Badge } from "./badges";
+import type { BadgeStatus, ExpiryPreset } from "./expiry";
+import { AppError, type AppErrorCode } from "./errors";
+import { fmtTime, t, tp } from "./i18n";
+
+export { fmtTime };
+
+// ---------------------------------------------------------------- 基本
+
+export function esc(s: unknown): string {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function short(addr: string): string {
+  return addr.length > 12 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;
+}
+
+export function link(href: string, text: string): string {
+  return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+}
+
+export type IconId = "i-check" | "i-clock" | "i-ban" | "i-warn" | "i-info" | "i-copy" | "i-ext";
+export const icon = (id: IconId, extra = "") => `<svg class="icon ${extra}" aria-hidden="true"><use href="#${id}"/></svg>`;
+
+/** SVG スプライト（<symbol>）。main.ts が起動時に body 先頭へ差し込む。 */
+export const ICON_SPRITE = `<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 12.5 3 3 5-6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m5 5 14 14"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17.5v.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7.5v.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+</svg>`;
+
+export type NoticeKind = "ok" | "info" | "warn" | "danger";
+const NOTICE_ICON: Record<NoticeKind, IconId> = { ok: "i-check", info: "i-info", warn: "i-warn", danger: "i-warn" };
+
+/** 色＋アイコン＋文言のお知らせ。danger は role=alert、それ以外は role=status。title は文字列（エスケープされる）、bodyHtml は組み立て済みの安全な HTML。 */
+export function renderNotice(kind: NoticeKind, title: string, bodyHtml = "", attrs = ""): string {
+  return `<div class="notice notice--${kind}" role="${kind === "danger" ? "alert" : "status"}" ${attrs}>${icon(NOTICE_ICON[kind])}<div><strong>${esc(title)}</strong>${bodyHtml}</div></div>`;
+}
+
+// ---------------------------------------------------------------- エラー（コード方式）
+
+/** viem・ウォレット由来のエラーの生メッセージ（英語）。「エラーの詳細」に出す。翻訳しない。 */
+export function errMsg(err: unknown): string {
+  const e = err as { shortMessage?: string; details?: string; message?: string; code?: number };
+  return e?.shortMessage ?? e?.message ?? String(err);
+}
+
+/**
+ * エラーを AppErrorCode に分類する。
+ *  1. 自分で投げた AppError はそのコード（文言には依存しない）
+ *  2. ウォレットの 4001（拒否）
+ *  3. viem・ウォレット由来の英語メッセージ（英語パターンのみ）
+ *  4. それ以外は unknown
+ */
+export function classifyError(err: unknown): AppErrorCode {
+  if (err instanceof AppError) return err.code;
+  const e = err as { code?: number };
+  if (e?.code === 4001) return "wallet-rejected";
+  const raw = errMsg(err);
+  if (/user rejected|rejected the request|user denied|denied transaction/i.test(raw)) return "wallet-rejected";
+  if (/insufficient funds|gas required exceeds|exceeds balance/i.test(raw)) return "insufficient-funds";
+  if (/reverted|execution reverted/i.test(raw)) return "tx-failed";
+  if (/network|fetch|timeout|ECONN|HTTP request failed/i.test(raw)) return "network";
+  return "unknown";
+}
+
+export type FriendlyError = {
+  code: AppErrorCode;
+  title: string;
+  body: string;
+  raw: string;
+  action?: "switch-mode" | "switch-network" | "retry";
+};
+
+/** 生のエラーを「何が起きたか＋どうすればよいか」に変換する（表示文言は辞書から引く。raw は翻訳しない）。 */
+export function friendlyError(err: unknown): FriendlyError {
+  const code = classifyError(err);
+  const raw = errMsg(err);
+  const vars = err instanceof AppError ? err.vars : undefined;
+  const pair = (tk: string, bk: string, action?: FriendlyError["action"]) => ({ code, title: t(tk), body: t(bk, vars), raw, action });
+  const single = (bk: string) => ({ code, title: t("error.genericTitle"), body: t(bk, vars), raw, action: undefined });
+  switch (code) {
+    case "wallet-rejected": return pair("error.rejectedTitle", "error.rejectedBody", "retry");
+    case "insufficient-funds": return pair("error.insufficientTitle", "error.insufficientBody", "switch-mode");
+    case "already-revoked": return pair("error.alreadyRevokedTitle", "error.alreadyRevokedBody");
+    case "not-issuer": return pair("error.notIssuerTitle", "error.notIssuerBody");
+    case "wrong-network": return pair("error.wrongNetworkTitle", "error.wrongNetworkBody", "switch-network");
+    case "schema-mismatch": return pair("error.schemaTitle", "error.schemaBody");
+    case "tx-failed": return pair("error.txFailedTitle", "error.txFailedBody");
+    case "network": return pair("error.networkTitle", "error.networkBody", "retry");
+    case "not-connected": return single("error.notConnected");
+    case "wallet-not-found": return single("error.walletNotFound");
+    case "accounts-rejected": return single("error.accountsRejected");
+    case "switch-failed": return { ...single("error.switchFailed"), action: "switch-network" };
+    default: return pair("error.genericTitle", "error.genericBody");
+  }
+}
+
+export function renderErrorNotice(err: unknown): string {
+  const f = friendlyError(err);
+  const action =
+    f.action === "switch-mode"
+      ? `<br><button class="btn small" type="button" data-action="switch-mode">${esc(t("error.switchToSigned"))}</button>`
+      : f.action === "switch-network"
+        ? `<br><button class="btn small danger" type="button" data-action="switch-network">${esc(t("banner.switchNetwork"))}</button>`
+        : "";
+  return renderNotice(
+    "danger",
+    f.title,
+    `${esc(f.body)}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
+    `data-error="true" data-error-code="${f.code}"`,
+  );
+}
+
+// ---------------------------------------------------------------- 状態バッジ
+
+const STATUS_ICON: Record<BadgeStatus, IconId> = { valid: "i-check", expired: "i-clock", revoked: "i-ban" };
+
+export const renderStatusBadge = (s: BadgeStatus) =>
+  `<span class="status status--${s}" data-status="${s}">${icon(STATUS_ICON[s])}${esc(t(`status.${s}`))}</span>`;
+
+// ---------------------------------------------------------------- アドレス
+
+export function renderCopyButton(text: string, label?: string): string {
+  return `<button class="copy-btn" type="button" data-copy-text="${esc(text)}" aria-label="${esc(label ?? t("wallet.copyAddress"))}">${icon("i-copy")}</button>`;
+}
+
+export function renderAddress(addr: string, opts: { explorer?: boolean; copy?: boolean; full?: boolean; label?: string } = {}): string {
+  const { explorer = true, copy = true, full = false, label } = opts;
+  const text = full ? addr : short(addr);
+  const body = explorer
+    ? `<a class="mono" href="${esc(addressUrl(addr as `0x${string}`))}" target="_blank" rel="noopener noreferrer" title="${esc(addr)}">${esc(text)}</a>`
+    : `<span class="mono" title="${esc(addr)}">${esc(text)}</span>`;
+  return `${body}${copy ? ` ${renderCopyButton(addr, label)}` : ""}`;
+}
+
+// ---------------------------------------------------------------- フォーム部品（文言は呼び出し側が t() で渡す）
+
+export function renderField(p: {
+  id: string;
+  field: string;
+  label: string;
+  control: string;
+  required?: boolean;
+  optional?: boolean;
+  hint?: string;
+  counter?: { max: number; value: number };
+  invalid?: string;
+  full?: boolean;
+}): string {
+  const tag = p.required ? `<span class="req">${esc(t("common.required"))}</span>` : p.optional ? `<span class="opt">${esc(t("common.optional"))}</span>` : "";
+  const msg = p.invalid ? `${icon("i-warn")}<span class="msg">${esc(p.invalid)}</span>` : `<span class="msg">${esc(p.hint ?? "")}</span>`;
+  const counter = p.counter ? `<span class="counter" data-counter-for="${p.id}">${p.counter.value}/${p.counter.max}</span>` : "";
+  return `<div class="field${p.full ? " full" : ""}" data-field="${p.field}" data-invalid="${p.invalid ? "true" : "false"}" data-hint="${esc(p.hint ?? "")}">
+    <label for="${p.id}">${esc(p.label)}${tag}</label>
+    ${p.control}
+    <div class="field-msg" id="m-${p.id}">${msg}${counter}</div>
+  </div>`;
+}
+
+const EXP_PRESETS: { v: ExpiryPreset; key: string }[] = [
+  { v: "none", key: "expiry.presetNone" },
+  { v: "1m", key: "expiry.preset1m" },
+  { v: "3m", key: "expiry.preset3m" },
+  { v: "1y", key: "expiry.preset1y" },
+  { v: "custom", key: "expiry.presetCustom" },
+];
+
+/** message.html は組み立て済みの安全な HTML（<strong>{time}</strong> を含み得る）。 */
+export function expiryMessageHtml(m: { kind: "info" | "error"; html: string }): string {
+  return `${icon(m.kind === "error" ? "i-warn" : "i-info", "mt")}<span class="msg">${m.html}</span>`;
+}
+
+export function renderExpiryField(p: { preset: ExpiryPreset; custom: string; message: { kind: "info" | "error"; html: string } }): string {
+  const segs = EXP_PRESETS.map(
+    (o) =>
+      `<label><input class="sr-only" type="radio" name="exp" id="exp-${o.v}" value="${o.v}" data-exp="${o.v}" ${p.preset === o.v ? "checked" : ""}>${esc(t(o.key))}</label>`,
+  ).join("");
+  const custom =
+    p.preset === "custom"
+      ? `<div class="field" style="margin-top:8px"><label for="f-exp">${esc(t("expiry.customLabel"))}</label><input id="f-exp" type="datetime-local" value="${esc(p.custom)}" /></div>`
+      : "";
+  return `<div class="field full" data-field="exp" data-invalid="${p.message.kind === "error" ? "true" : "false"}">
+    <span class="label" id="l-exp">${esc(t("expiry.label"))}<span class="opt">${esc(t("common.optional"))}</span></span>
+    <div class="seg" role="radiogroup" aria-labelledby="l-exp">${segs}</div>
+    ${custom}
+    <div class="field-msg" id="exp-msg" aria-live="polite">${expiryMessageHtml(p.message)}</div>
+  </div>`;
+}
+
+/** 発行方法のラジオカード。取り消しの方法は発行方法で決まる（EAS の仕様）ため、選択肢にはしない（ダイアログの説明文で示す）。 */
+export function renderModeSelect(p: { name: "mode"; value: "A" | "B"; balance: bigint | null }): string {
+  const id = (v: "a" | "b") => `${p.name}-${v}`;
+  const zero = p.balance === 0n;
+  return `<fieldset class="mode-group" aria-label="${esc(t("mode.groupIssue"))}">
+    <label class="mode"><input type="radio" name="${p.name}" id="${id("a")}" value="A" data-mode="A" ${p.value === "A" ? "checked" : ""}>
+      <h3>${esc(t("mode.issueDirectTitle"))}</h3><p>${esc(t("mode.issueDirectDesc"))}</p>
+      <span class="tags"><span class="tag tag--need">${esc(t("mode.tagGasNeeded"))}</span></span></label>
+    <label class="mode" ${zero ? `data-recommended="true" data-recommended-label="${esc(t("common.recommended"))}"` : ""}><input type="radio" name="${p.name}" id="${id("b")}" value="B" data-mode="B" ${p.value === "B" ? "checked" : ""}>
+      <h3>${esc(t("mode.issueSignedTitle"))}</h3><p>${esc(t("mode.issueSignedDesc"))}</p>
+      <span class="tags"><span class="tag tag--free">${esc(t("mode.tagGasFree"))}</span><span class="tag tag--wait">${esc(t("mode.tagOperatorWait"))}</span></span></label>
+  </fieldset>
+  ${zero && p.value === "A" ? `<p class="hint" id="zero-hint">${esc(t("mode.zeroBalanceHint"))}</p>` : ""}`;
+}
+
+export function renderDeadlineSelect(p: { id: string; days: number }): string {
+  return `<div class="field" style="margin-top:12px;max-width:280px"><label for="${p.id}">${esc(t("mode.deadlineLabel"))}</label>
+    <select id="${p.id}">${[1, 3, 7].map((d) => `<option value="${d}" ${p.days === d ? "selected" : ""}>${esc(tp("mode.deadlineOption", d))}</option>`).join("")}</select>
+    <div class="field-msg"><span class="msg">${esc(t("mode.deadlineHint"))}</span></div></div>`;
+}
+
+// ---------------------------------------------------------------- ウォレット
+
+export function renderWalletStatus(p: { hasProvider: boolean; account: string | null; walletChainId: number | null; expectedChainId: number; busy: boolean }): string {
+  if (p.busy) return `<span class="pill"><span class="spin" aria-hidden="true"></span>${esc(t("wallet.connecting"))}</span>`;
+  if (!p.hasProvider) return `<span class="pill">${esc(t("wallet.notDetected"))}</span>`;
+  if (!p.account) return `<button class="btn small primary" type="button" id="btn-connect">${esc(t("wallet.connect"))}</button>`;
+  const wrong = p.walletChainId !== null && p.walletChainId !== p.expectedChainId;
+  const pill = wrong
+    ? `<span class="pill bad">${icon("i-warn")}${esc(t("wallet.wrongNetwork"))}</span>`
+    : `<span class="pill ok" title="${esc(p.account)}"><span class="dot"></span><span class="mono">${esc(short(p.account))}</span></span>`;
+  return `${pill}${renderCopyButton(p.account, t("wallet.copyConnected"))}<button class="btn small ghost" type="button" id="btn-connect">${esc(t("wallet.switch"))}</button>`;
+}
+
+// ---------------------------------------------------------------- Tx 進行
+
+export type StepState = "pending" | "active" | "done" | "error";
+/** label は文字列（エスケープされる）、subHtml は組み立て済みの安全な HTML（Tx リンクなど）。 */
+export type Step = { label: string; subHtml?: string; state: StepState };
+
+export function renderTxProgress(steps: Step[]): string {
+  return `<div class="progress" role="status" aria-live="polite"><ol class="steps">${steps
+    .map((s) => `<li data-state="${s.state}"><span>${esc(s.label)}${s.subHtml ? `<span class="sub">${s.subHtml}</span>` : ""}</span></li>`)
+    .join("")}</ol></div>`;
+}
+
+/** labels を上から並べ、activeIndex を実行中、それ以前を完了にする。error=true なら activeIndex をエラーにする。 */
+export function makeSteps(labels: { label: string; subHtml?: string }[], activeIndex: number, error = false): Step[] {
+  return labels.map((l, i) => ({
+    label: l.label,
+    subHtml: l.subHtml,
+    state: i < activeIndex ? "done" : i === activeIndex ? (error ? "error" : "active") : "pending",
+  }));
+}
+
+export type Flow = "issue-direct" | "issue-signed" | "revoke-direct" | "revoke-signed";
+
+/** フローごとのステップ表（文言は t()）。txHtml は 3 番目のステップに出す Tx リンク。 */
+export function flowSteps(flow: Flow, active: number, error: boolean, txHtml?: string): Step[] {
+  const approve = { label: t("steps.approveWallet"), subHtml: esc(t("steps.approveWalletSub")) };
+  const sign = { label: t("steps.signWallet"), subHtml: esc(t("steps.signWalletSub")) };
+  const L: { label: string; subHtml?: string }[] =
+    flow === "issue-direct"
+      ? [{ label: t("steps.checkContent") }, approve, { label: t("steps.sending"), subHtml: txHtml }, { label: t("steps.confirming") }]
+      : flow === "issue-signed"
+        ? [{ label: t("steps.checkContent") }, sign, { label: t("steps.buildPayload") }]
+        : flow === "revoke-direct"
+          ? [{ label: t("steps.checkLatest") }, approve, { label: t("steps.sendingShort"), subHtml: txHtml }, { label: t("steps.confirmingShort") }]
+          : [{ label: t("steps.checkLatest") }, sign, { label: t("steps.buildPayload") }];
+  return makeSteps(L, active, error);
+}
+
+// ---------------------------------------------------------------- バッジカード
+
+export function canRevoke(b: Badge, account: string | null): boolean {
+  return b.status !== "revoked" && b.revocable && !!account && account.toLowerCase() === b.issuer.toLowerCase();
+}
+
+function stateLine(b: Badge): string {
+  if (b.status === "revoked") return `${icon("i-ban")}${esc(t("card.stateRevoked", { time: fmtTime(b.revocationTime) }))}`;
+  if (b.status === "expired") return `${icon("i-clock")}${esc(t("card.stateExpired", { time: fmtTime(b.expirationTime) }))}`;
+  return b.expirationTime === 0n
+    ? `${icon("i-info")}${esc(t("card.stateNoExpiry"))}`
+    : `${icon("i-info")}${esc(t("card.stateValidUntil", { time: fmtTime(b.expirationTime) }))}`;
+}
+
+/** バッジ本文（イベント名・カテゴリ・説明）はオンチェーンの値なので翻訳しない。 */
+export function renderBadgeCard(b: Badge, ctx: { account: string | null }): string {
+  const d = b.data;
+  const title = d ? d.eventName : t("card.undecodable");
+  const revokeBtn = canRevoke(b, ctx.account)
+    ? `<button class="btn small danger" type="button" data-revoke-open="${b.uid}" data-revoke-kind="${b.delegatedViaProxy ? "signed" : "direct"}" ${
+        b.delegatedViaProxy ? `data-revoke-sign="${b.uid}"` : `data-revoke-direct="${b.uid}"`
+      }>${esc(t("card.revokeButton"))}</button>`
+    : "";
+  const exHref = b.txHash ? txUrl(b.txHash) : addressUrl(b.recipient);
+  return `
+    <article class="badge-card" data-uid="${b.uid}" data-badge-status="${b.status}">
+      <div class="badge-head">
+        <div>${d ? `<span class="badge-cat" lang="">${esc(d.category)}</span>` : ""}<p class="badge-title" lang="">${esc(title)}</p></div>
+        ${renderStatusBadge(b.status)}
+      </div>
+      ${d ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
+      <p class="badge-state-line">${stateLine(b)}</p>
+      <dl class="badge-meta">
+        <div><dt>${esc(t("card.issuedAt"))}</dt><dd>${esc(fmtTime(b.time))}</dd></div>
+        <div><dt>${esc(t("card.issuer"))}</dt><dd>${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd></div>
+      </dl>
+      <div class="badge-foot">
+        <a class="btn small" href="${esc(exHref)}" target="_blank" rel="noopener noreferrer">${esc(t("card.viewOnExplorer"))}${icon("i-ext")}</a>
+        <span class="spacer"></span>
+        ${revokeBtn}
+      </div>
+      <details class="tech"><summary>${esc(t("card.techSummary"))}</summary><div class="body">
+        <dl class="kv">
+          <dt>${esc(t("card.uid"))}</dt><dd class="mono">${b.uid}</dd>
+          ${b.txHash ? `<dt>${esc(t("card.issueTx"))}</dt><dd class="mono">${link(txUrl(b.txHash), b.txHash)}</dd>` : ""}
+          <dt>${esc(t("card.recipient"))}</dt><dd class="mono">${esc(b.recipient)}</dd>
+          <dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>
+          ${b.revocationTime !== 0n ? `<dt>${esc(t("card.revokedAt"))}</dt><dd>${esc(fmtTime(b.revocationTime))}</dd>` : ""}
+          <dt>${esc(t("card.statusLabel"))}</dt><dd>${b.status}${b.revocable ? "" : " (revocable=false)"}</dd>
+          ${d ? "" : `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>`}
+        </dl></div></details>
+    </article>`;
+}
+
+export function countByStatus(badges: Pick<Badge, "status">[]): Record<BadgeStatus | "all", number> {
+  const c = { all: badges.length, valid: 0, expired: 0, revoked: 0 };
+  for (const b of badges) c[b.status]++;
+  return c;
+}
