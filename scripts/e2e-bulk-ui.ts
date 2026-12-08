@@ -29,6 +29,7 @@ const FORK_URL = `http://127.0.0.1:${FORK_PORT}`;
 const RPC_URL = TARGET === "real" ? RPC_URLS[0] : FORK_URL;
 const OUT = process.env.SHOT_DIR ?? (TARGET === "real" ? path.join(ROOT, "relay-out", "bulk-real") : path.join(ROOT, "relay-out", "bulk-fork"));
 const PORT = 4181;
+const LANG = process.env.UI_LANG === "en" ? "en" : "ja";
 const N = Number(process.env.RECIPIENTS ?? (TARGET === "real" ? 4 : 5));
 const EXPLORER = "https://testnet-scan.infinitedrive.xyz";
 
@@ -268,14 +269,82 @@ async function main() {
       const calls1 = await sigCalls(page);
       check(`中断: 署名 ${Math.min(3, N) - 1} 件で止まり、「続きから」が出る`, calls1 === Math.min(3, N));
       await shot(page, "03-interrupted.png");
+
+      // ---- P1-1: 中断中は入力欄がロックされ、「署名済み N 件は…固定されています」と内容の要約が出る ----
+      const lock = await page.evaluate(() => {
+        const ids = ["f-event", "f-category", "f-desc", "f-bulk", "f-bulk-file", "rcpt-single", "rcpt-bulk", "exp-none", "mode-a", "mode-b", "sel-deadline"];
+        const dis = Object.fromEntries(ids.map((id) => [id, (document.getElementById(id) as HTMLInputElement | null)?.disabled ?? null]));
+        const note = document.querySelector("[data-bulk-locked]");
+        return {
+          dis,
+          note: note?.textContent ?? "",
+          summary: note?.querySelector("[data-bulk-locked-summary]")?.textContent ?? "",
+          count: note?.getAttribute("data-bulk-locked-count"),
+          live: document.getElementById("bulk-feedback")?.hasAttribute("aria-live") ?? null,
+          mainDisabled: (document.querySelector("[data-run-issue]") as HTMLButtonElement | null)?.disabled ?? null,
+        };
+      });
+      const done = Math.min(3, N) - 1;
+      check("P1-1: ロックの案内が出る（署名済み件数つき）", lock.count === String(done) && lock.note.includes(LANG === "en" ? `${done} signed badges are locked to the content below` : `署名済み ${done} 件は、下の内容で固定されています`), lock.note.slice(0, 80));
+      check("P1-1: 固定された内容の 1 行の要約（イベント名・受取人数）", lock.summary.includes(badge.event) && lock.summary.includes(LANG === "en" ? `${N} recipients` : `受取人 ${N} 人`), lock.summary);
+      check("P1-1: 入力欄（内容・一覧・ファイル・相手・期限・方法・期限日数）がすべて無効", Object.values(lock.dis).every((v) => v === true), JSON.stringify(lock.dis));
+      check("P1-1: ステップ 3 の実行ボタンも無効（続きから／やり直しだけを使う）", lock.mainDisabled === true);
+      check("P2-2: #bulk-feedback（表全体）に aria-live がない", lock.live === false);
+      // 無効な欄は入力できない（値は変わらない）
+      const evBefore = await page.$eval("#f-event", (e) => (e as HTMLInputElement).value);
+      await page.focus("#f-event").catch(() => undefined);
+      await page.keyboard.type("CHANGED");
+      const evAfter = await page.$eval("#f-event", (e) => (e as HTMLInputElement).value);
+      check("P1-1: ロック中はイベント名を書き換えられない", evBefore === evAfter && evAfter === badge.event);
+
+      // ---- P2-3: 署名済みが未発行の間は beforeunload で確認が出る ----
+      const unload = () =>
+        page.evaluate(() => {
+          const e = new Event("beforeunload", { cancelable: true });
+          window.dispatchEvent(e);
+          return e.defaultPrevented;
+        });
+      check("P2-3: 中断中（署名済みあり・未発行）は beforeunload がキャンセルされる", await unload());
+
+      // ---- P3-8: 「最初からやり直す」は署名済みがあるとき確認ダイアログを出す ----
+      await click(page, '[data-action="bulk-restart"]');
+      await waitSel(page, "#dlg-restart[open]", 10_000);
+      check("P3-8: やり直しの確認ダイアログが出る", (await text(page, "#dlg-restart-t")).includes(LANG === "en" ? "Start over?" : "最初からやり直しますか"));
+      await click(page, "#btn-restart-cancel");
+      await sleep(300);
+      check("P3-8: キャンセルすると中断状態のまま（続きから、が残る）", !!(await page.$('[data-action="bulk-resume"]')) && !!(await page.$("[data-bulk-locked]")));
+
       await click(page, '[data-action="bulk-resume"]');
     } else {
       await hookSigs(page, 0);
       await click(page, "#btn-sign");
     }
     await waitSel(page, '[data-result="bulk-signed"]');
+    if (TARGET === "fork") {
+      // ロックが解除され、入力欄がまた使える。beforeunload はまだ（未発行の署名がある）
+      const unlocked = await page.evaluate(() => !(document.getElementById("f-event") as HTMLInputElement).disabled && !document.querySelector("[data-bulk-locked]"));
+      check("P1-1: 署名が全部そろうとロックが解除される", unlocked);
+      const prevented = await page.evaluate(() => {
+        const e = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
+      check("P2-3: 署名完了パネル（未発行）でも beforeunload がキャンセルされる", prevented);
+
+      // ---- P3-9: 入力が変わると、古い署名済みパネル（payload）が消える ----
+      await setValue(page, "#f-event", badge.event + " changed");
+      await sleep(300);
+      check("P3-9: イベント名を変えると署名済みパネルが消える", !(await page.$('[data-result="bulk-signed"]')));
+      await setValue(page, "#f-event", badge.event);
+      await sleep(300);
+      // やり直して、もう一度 N 回署名する
+      await click(page, "#chk-ack");
+      await click(page, "#btn-sign");
+      await waitSel(page, '[data-result="bulk-signed"]');
+      check("P3-9 のあと、署名し直せる（署名済みパネルが再び出る）", !!(await page.$('[data-result="bulk-signed"]')));
+    }
     const calls = await sigCalls(page);
-    const expectCalls = TARGET === "fork" ? N + 1 : N; // fork は拒否 1 回分が余計
+    const expectCalls = TARGET === "fork" ? 2 * N + 1 : N; // fork は拒否 1 回 + P3-9 のあと署名し直し N 回が余計
     check(`署名ダイアログの回数 = 受取人 N 人分（${N} 回${TARGET === "fork" ? " + 拒否 1 回" : ""}）`, calls === expectCalls, `calls=${calls}`);
     check("署名済みパネルが N 件と表示", (await page.$eval('[data-result="bulk-signed"]', (e) => e.getAttribute("data-bulk-count"))) === String(N));
     await noHScroll(page, "署名済みパネル");
@@ -309,6 +378,15 @@ async function main() {
     check("Blockscout へのリンク（tx と受取人アドレス）がある", links.some((l) => l.startsWith(`${EXPLORER}/tx/${result.txHash}`)) && links.filter((l) => l.startsWith(`${EXPLORER}/address/`)).length >= N, `${links.length} links`);
     await noHScroll(page, "UID 一覧");
     await shot(page, "05-result.png");
+    check("P2-4: 結果パネルに「新しくまとめて発行」ボタンがある", !!(await page.$('[data-result="bulk-issued"] [data-action="bulk-restart"]')));
+    if (TARGET === "fork") {
+      const prevented = await page.evaluate(() => {
+        const e = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
+      check("P2-3: 発行済み（結果表示）になったら beforeunload は確認しない", !prevented);
+    }
 
     // CSV ダウンロード
     const dl = path.join(tmp, "dl");
@@ -323,7 +401,9 @@ async function main() {
     }
     check("CSV がダウンロードされる", !!file, file);
     if (file) {
-      const body = readFileSync(path.join(dl, file), "utf8").replace(/^\uFEFF/, "");
+      const raw = readFileSync(path.join(dl, file));
+      check("P2-5: ダウンロードした CSV の先頭が UTF-8 BOM（EF BB BF）", raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf, raw.subarray(0, 3).toString("hex"));
+      const body = raw.toString("utf8").replace(/^\uFEFF/, "");
       writeFileSync(path.join(OUT, "result.csv"), body);
       const lines = body.trim().split("\r\n");
       check(`CSV は 1 + ${N} 行、UID と tx URL を含む`, lines.length === N + 1 && result.items.every((i) => body.includes(i.uid)) && body.includes(`${EXPLORER}/tx/${result.txHash}`), lines[0]);
@@ -351,6 +431,8 @@ async function main() {
     const otherLang = (process.env.UI_LANG ?? "ja") === "en" ? "ja" : "en";
     await click(page, `#lang-${otherLang}`);
     await sleep(500);
+    const htmlLang = await page.evaluate(() => document.documentElement.lang);
+    check(`P3-11: 言語を切り替えると <html lang> が ${otherLang} になる`, htmlLang === otherLang, htmlLang);
     const afterLang = await page.$eval('[data-result="bulk-issued"] strong', (e) => e.textContent ?? "").catch(() => "");
     const rowsAfter = (await page.$$('[data-result="bulk-issued"] tr[data-row-status="issued"]')).length;
     check(`言語を切り替えても UID 一覧が保たれ、文言だけ変わる（"${beforeLang}" → "${afterLang}"）`, rowsAfter === N && afterLang !== "" && afterLang !== beforeLang);

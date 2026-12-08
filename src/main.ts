@@ -30,7 +30,7 @@ import {
   type ProxyDomain,
   type ProxyRevokeMessage,
 } from "./eip712";
-import { buildResultsCsv, estimateBatchGas, extractAttestedUids, maxBatchFor, parseBulkInput, type BulkParse } from "./bulk";
+import { buildResultsCsv, CSV_BOM, extractAttestedUids, maxBatchFor, parseBulkInput, type BulkParse } from "./bulk";
 import { MIN_EXPIRY_MARGIN_SEC, expiryInputFromPreset, parseExpiration, type ExpiryErrorCode, type ExpiryPreset } from "./expiry";
 import { AppError } from "./errors";
 import { applyDocumentLang, fmtTime, onLangChange, renderLangSwitcher, setLang, t, tp, type Lang } from "./i18n";
@@ -99,6 +99,8 @@ type BulkSession = {
   domain: ProxyDomain;
   attester: Address;
   items: { message: ProxyAttestMessage; signature: Hex }[];
+  /** 署名を始めたときの、有効期限の入力（プリセットと日時）。中断中の表示を署名済みの内容に戻すのに使う。 */
+  expiryInput: { preset: ExpiryPreset; custom: string };
 };
 
 type BulkIssued = { model: BulkResultModel; badge: BadgeData; expirationTime: bigint; issuer?: Address };
@@ -272,7 +274,7 @@ function render(focusId?: string) {
       ${renderTech()}
       <footer class="footer">${esc(t("footer.localOnly"))}</footer>
     </div>`;
-  if (state.tab === "issue") syncIssue();
+  if (state.tab === "issue") syncBulkLock(); // syncIssue() も内部で呼ぶ
   else syncView();
   if (focusId) $(focusId)?.focus();
 }
@@ -357,19 +359,35 @@ const fieldInvalid = (name: FieldKey): string | undefined => {
   return e ? t(e.key, e.vars) : undefined;
 };
 
+/**
+ * 署名のみ（まとめて発行）が途中で中断され、「続きから署名する」ができる状態か（レビュー P1-1）。
+ * この間は入力欄を無効にして、署名済みの内容（state.bulk.session）と画面の内容がずれないようにする。
+ */
+function bulkLocked(): boolean {
+  const o = state.issue.out;
+  return state.rcpt === "bulk" && !!state.bulk.session && o?.kind === "progress" && !!o.resumable;
+}
+/** 入力欄を無効にする属性（ロック中のみ）。 */
+const lockAttr = () => (bulkLocked() ? " disabled" : "");
+
 function renderIssue(): string {
-  const f = issueForm;
-  const input = (id: string, extra: string, value: string) => `<input id="${id}" type="text" ${extra} value="${esc(value)}" />`;
+  const locked = bulkLocked();
+  // ロック中は、署名セッションに保存された内容を表示する（画面の入力が署名済みの内容と食い違わないように）
+  const f = locked
+    ? { eventName: state.bulk.session!.badge.eventName, category: state.bulk.session!.badge.category, description: state.bulk.session!.badge.description, recipient: issueForm.recipient }
+    : issueForm;
+  const input = (id: string, extra: string, value: string) => `<input id="${id}" type="text" ${extra}${lockAttr()} value="${esc(value)}" />`;
   return `
     <section class="card" aria-labelledby="h-issue">
       <h2 class="step-h" id="h-issue"><span class="num" aria-hidden="true">1</span>${esc(t("issue.step1"))}</h2>
+      <div id="bulk-lock-slot">${renderBulkLockNotice()}</div>
       <div class="grid">
         ${renderField({ id: "f-event", field: "event", label: t("issue.eventLabel"), required: true, hint: fieldHint("event"), invalid: fieldInvalid("event"), counter: { max: 200, value: f.eventName.length }, control: input("f-event", `maxlength="200" placeholder="${esc(t("issue.eventPlaceholder"))}"`, f.eventName) })}
         ${renderField({ id: "f-category", field: "category", label: t("issue.categoryLabel"), required: true, hint: fieldHint("category"), invalid: fieldInvalid("category"), control: `<input id="f-category" type="text" maxlength="100" list="cats" value="${esc(f.category)}" placeholder="${esc(t("issue.categoryPlaceholder"))}" /><datalist id="cats"><option value="attendance"><option value="staff"><option value="speaker"><option value="volunteer"><option value="contributor"></datalist>` })}
-        ${renderField({ id: "f-desc", field: "desc", label: t("issue.descLabel"), optional: true, counter: { max: 1000, value: f.description.length }, full: true, control: `<textarea id="f-desc" maxlength="1000" placeholder="${esc(t("issue.descPlaceholder"))}">${esc(f.description)}</textarea>` })}
+        ${renderField({ id: "f-desc", field: "desc", label: t("issue.descLabel"), optional: true, counter: { max: 1000, value: f.description.length }, full: true, control: `<textarea id="f-desc" maxlength="1000"${lockAttr()} placeholder="${esc(t("issue.descPlaceholder"))}">${esc(f.description)}</textarea>` })}
         ${renderRecipientModeSeg(state.rcpt)}
         ${state.rcpt === "single" ? renderField({ id: "f-recipient", field: "recipient", label: t("issue.recipientLabel"), required: true, hint: fieldHint("recipient"), invalid: fieldInvalid("recipient"), full: true, control: input("f-recipient", `class="mono" placeholder="0x…" autocomplete="off" spellcheck="false"`, f.recipient) }) : renderBulkField()}
-        ${renderExpiryField({ preset: state.issue.preset, custom: state.issue.custom, message: expiryMessage() })}
+        ${renderExpiryField({ preset: locked ? state.bulk.session!.expiryInput.preset : state.issue.preset, custom: locked ? state.bulk.session!.expiryInput.custom : state.issue.custom, message: expiryMessage() })}
       </div>
       <div class="notice notice--warn" role="note">${icon("i-warn")}<div><strong>${esc(t("issue.publicTitle"))}</strong>${esc(t("issue.publicBody"))}</div></div>
       <div class="field"><label style="display:flex;gap:10px;align-items:flex-start;font-weight:400"><input type="checkbox" id="chk-ack" style="width:22px;height:22px;accent-color:var(--gold);flex:none;margin:0" ${state.issue.ack ? "checked" : ""}> ${esc(t("issue.ackLabel"))}</label></div>
@@ -395,6 +413,8 @@ function issueAction(): { label: string; disabled: boolean; reason: string; busy
   const bn = bp?.valid.length ?? 0;
   const verb = bulk ? (bn > 0 ? t(signed ? "bulk.actionSigned" : "bulk.actionDirect", { n: bn }) : t("bulk.actionNone")) : t(signed ? "issue.actionSigned" : "issue.actionDirect");
   if (state.issue.busy) return { label: t("issue.actionBusy"), disabled: true, reason: "", busy: true };
+  // 中断中（ロック中）は、下の「続きから署名する」／「最初からやり直す」だけを使う（このボタンで新規に始めると署名済みが消えるため）
+  if (bulkLocked()) return { label: verb, disabled: true, reason: t("bulk.lockedActionHint"), busy: false };
   if (!hasProvider()) return { label: t("issue.actionNoWallet"), disabled: true, reason: t("issue.reasonNoWallet"), busy: false };
   if (state.schemaOk === false) return { label: verb, disabled: true, reason: t("issue.reasonSchemaStopped"), busy: false };
   let label = verb;
@@ -420,9 +440,23 @@ function syncIssue() {
 }
 
 function setIssueOut(out: IssueOut | null) {
+  const wasLocked = bulkLocked();
   state.issue.out = out;
   const el = $("issue-result");
   if (el) el.innerHTML = renderIssueOut(out);
+  // ロックに入ったら、入力欄の状態も署名セッションの内容にそろえる（ロックを解除した後も、署名した内容から続けられる）
+  if (!wasLocked && bulkLocked()) {
+    const sess = state.bulk.session!;
+    issueForm.eventName = sess.badge.eventName;
+    issueForm.category = sess.badge.category;
+    issueForm.description = sess.badge.description;
+    state.bulk.text = sess.recipients.join("\n");
+    state.issue.preset = sess.expiryInput.preset;
+    state.issue.custom = sess.expiryInput.custom;
+  }
+  // ロックに入る／ロックから抜けるときは、入力欄（ステップ 1）も描き直す
+  if (bulkLocked() !== wasLocked && state.tab === "issue") render();
+  else syncBulkLock();
 }
 
 const txLinkHtml = (hash: Hex) => link(txUrl(hash), short(hash));
@@ -758,19 +792,50 @@ function currentDataBytes(): number {
 const bulkMax = () => maxBatchFor(currentDataBytes());
 const bulkParse = (): BulkParse => parseBulkInput(state.bulk.text, bulkMax());
 
+/** ロック中の「署名済みの内容」。署名セッションの内容を、表示用のモデルにする。 */
+function renderBulkLockNotice(): string {
+  if (!bulkLocked()) return "";
+  const sess = state.bulk.session!;
+  const summary = t("bulk.lockedSummary", {
+    event: sess.badge.eventName,
+    category: sess.badge.category,
+    expiration: expirySummary(sess.expirationTime),
+    n: sess.recipients.length,
+  });
+  return `<div class="notice notice--warn" role="status" data-bulk-locked data-bulk-locked-count="${sess.items.length}">${icon("i-warn")}<div><strong>${esc(t("bulk.lockedTitle", { n: sess.items.length }))}</strong><p style="margin:4px 0 0">${esc(t("bulk.lockedBody"))}</p><p class="hint" style="margin:4px 0 0" data-bulk-locked-summary>${esc(summary)}</p></div></div>`;
+}
+
+/** ロック中に無効にする入力欄（ステップ 1・2 の入力すべて）。 */
+const BULK_LOCK_IDS = ["f-event", "f-category", "f-desc", "f-bulk", "f-bulk-file", "rcpt-single", "rcpt-bulk", "exp-none", "exp-1m", "exp-3m", "exp-1y", "exp-custom", "f-exp", "mode-a", "mode-b", "sel-deadline"];
+
+/** ロック状態を DOM に反映する（render() の最後と、中断・再開のたびに呼ぶ）。 */
+function syncBulkLock() {
+  const locked = bulkLocked();
+  for (const id of BULK_LOCK_IDS) {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (el) el.disabled = locked;
+  }
+  const slot = $("bulk-lock-slot");
+  if (slot) slot.innerHTML = renderBulkLockNotice();
+  syncIssue();
+}
+
 function renderBulkField(): string {
+  const locked = bulkLocked();
+  // ロック中は、署名セッションの受取人を表示する（state.bulk.text もロック開始時にそろえてある）
+  const text = locked ? state.bulk.session!.recipients.join("\n") : state.bulk.text;
   const p = bulkParse();
   const msg = state.bulk.fileMsg ? `<p class="hint" id="bulk-file-msg">${esc(t(state.bulk.fileMsg.key, state.bulk.fileMsg.vars))}</p>` : `<p class="hint" id="bulk-file-msg"></p>`;
   return `<div class="field full" data-field="bulk">
     <label for="f-bulk">${esc(t("bulk.listLabel"))}<span class="req">${esc(t("common.required"))}</span></label>
-    <textarea id="f-bulk" class="mono" rows="6" spellcheck="false" autocomplete="off" placeholder="${esc(t("bulk.listPlaceholder"))}">${esc(state.bulk.text)}</textarea>
+    <textarea id="f-bulk" class="mono" rows="6" spellcheck="false" autocomplete="off"${locked ? " disabled" : ""} placeholder="${esc(t("bulk.listPlaceholder"))}">${esc(text)}</textarea>
     <div class="field-msg"><span class="msg">${esc(t("bulk.listHint"))}</span></div>
     <div class="actions" style="margin-top:8px">
-      <label class="btn small" for="f-bulk-file">${esc(t("bulk.fileButton"))}</label>
+      <label class="btn small${locked ? " is-disabled" : ""}" for="f-bulk-file"${locked ? ' aria-disabled="true"' : ""}>${esc(t("bulk.fileButton"))}</label>
       <input id="f-bulk-file" class="sr-only" type="file" accept=".csv,.txt,text/csv,text/plain" />
     </div>
     ${msg}
-    <div id="bulk-feedback" aria-live="polite">${renderBulkFeedback(p, bulkMax())}</div>
+    <div id="bulk-feedback">${renderBulkFeedback(p, bulkMax())}</div>
   </div>`;
 }
 
@@ -778,14 +843,26 @@ function renderBulkModeNotice(): string {
   const p = bulkParse();
   const n = p.valid.length;
   if (state.mode === "B") return renderNotice("info", t("bulk.signCountTitle", { n: n || "N" }), esc(t("bulk.signCountBody", { n: n || "N" })), `data-bulk-notice="signed"`);
-  const gas = `${(estimateBatchGas(Math.max(n, 1), currentDataBytes()) / 1e6).toFixed(2)}M`;
-  return renderNotice("info", t("bulk.directCountTitle"), esc(t("bulk.directCountBody", { n: n || "N", gas })), `data-bulk-notice="direct"`);
+  return renderNotice("info", t("bulk.directCountTitle"), esc(t("bulk.directCountBody", { n: n || "N" })), `data-bulk-notice="direct"`);
 }
 
 /** 入力が変わったとき、一覧・件数・注意書き・実行ボタンだけを更新する（フォーカスを奪わない）。 */
+/** 件数の要約 1 行を #sr-live に流す（表全体は読み上げない。レビュー P2-2）。同じ内容は繰り返さない。 */
+let lastBulkLive = "";
+let bulkLiveTimer: ReturnType<typeof setTimeout> | undefined;
+function announceBulkSummary() {
+  const p = bulkParse();
+  const msg = p.rows.length === 0 ? "" : t("bulk.summary", { total: p.counts.total, ok: p.counts.ok, error: p.counts.error });
+  if (msg === lastBulkLive) return;
+  lastBulkLive = msg;
+  clearTimeout(bulkLiveTimer);
+  bulkLiveTimer = setTimeout(() => announce(msg, 4000), 600); // 入力が落ち着いてから 1 回だけ
+}
+
 function updateBulkPanel() {
   const fb = $("bulk-feedback");
   if (fb) fb.innerHTML = renderBulkFeedback(bulkParse(), bulkMax());
+  announceBulkSummary();
   const n = $("bulk-mode-notice");
   if (n) n.innerHTML = renderBulkModeNotice();
   syncIssue();
@@ -902,10 +979,11 @@ async function runBulkSign(resume = false) {
         domain: pd.domain,
         attester: account,
         items: [],
+        expiryInput: { preset: state.issue.preset, custom: state.issue.custom },
       };
       state.bulk.session = sess;
     } else if (sess.attester.toLowerCase() !== account.toLowerCase()) {
-      throw new Error(`再開できません: 署名を始めたウォレット ${sess.attester} と、接続中のウォレット ${account} が違います。`);
+      throw new AppError("bulk-resume-wallet-mismatch", `再開できません: 署名を始めたウォレット ${sess.attester} と、接続中のウォレット ${account} が違います。`, { signer: sess.attester, current: account });
     }
     const data = encodeBadgeData(sess.badge);
     const n = sess.recipients.length;
@@ -1011,7 +1089,9 @@ function downloadBulkCsv() {
     addressUrl: (a) => addressUrl(a),
   });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  // Excel で開いたときに日本語が文字化けしないよう、ダウンロードするファイルの先頭にだけ UTF-8 BOM を付ける（レビュー P2-5）。
+  // 読み込み側（parseBulkInput）は先頭の BOM を取り除くので、このファイルを貼り直しても問題ない。
+  a.href = URL.createObjectURL(new Blob([CSV_BOM + csv], { type: "text/csv;charset=utf-8" }));
   a.download = `eas-badge-bulk-result-${r.model.txHash.slice(2, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
@@ -1024,6 +1104,7 @@ async function loadBulkFile(file: File) {
     try {
       const text = await file.text();
       state.bulk.text = text;
+      invalidateStaleSignedPayload();
       state.bulk.fileMsg = { key: "bulk.fileLoaded", vars: { name: file.name, n: text.split(/\r\n|\r|\n/).filter((l) => l.trim()).length } };
       const ta = $("f-bulk") as HTMLTextAreaElement | null;
       if (ta) ta.value = text;
@@ -1213,6 +1294,46 @@ function paintRevoke() {
   const inner = $("dlg-inner");
   if (!rv || !inner) return;
   inner.innerHTML = revokeDialogHtml(rv);
+}
+
+/** まとめて発行を最初からやり直す（署名セッション・結果・署名データを消し、入力内容は残す）。 */
+function restartBulk() {
+  state.bulk.session = null;
+  state.bulk.result = null;
+  payloads.delete("bulk");
+  state.bulk.check = { tx: "", busy: false, error: undefined };
+  setIssueOut(null);
+  syncIssue();
+}
+
+/** 「最初からやり直す」の確認ダイアログ（署名済みがあるときだけ）。既存のモーダル部品（dialog.modal）を使う。 */
+/** 確認ダイアログの文言。発行済みの結果から「新しくまとめて発行」を押したときは、やり直しではなく新しい発行の文言にする。 */
+function restartConfirmKeys(): { title: string; body: string; ok: string } {
+  return state.issue.out?.kind === "bulk-issued"
+    ? { title: "bulk.newBatchConfirmTitle", body: "bulk.newBatchConfirmBody", ok: "bulk.newBatchConfirmOk" }
+    : { title: "bulk.restartConfirmTitle", body: "bulk.restartConfirmBody", ok: "bulk.restartConfirmOk" };
+}
+
+function openRestartConfirm() {
+  const n = state.bulk.session?.items.length ?? 0;
+  const k = restartConfirmKeys();
+  modalRoot.innerHTML = `<dialog class="modal" id="dlg-restart" aria-labelledby="dlg-restart-t"><div id="dlg-inner">
+    <div class="modal-head"><h2 id="dlg-restart-t">${esc(t(k.title))}</h2></div>
+    <div class="modal-body"><p style="margin:0">${esc(t(k.body, { n }))}</p></div>
+    <div class="modal-foot">
+      <button class="btn" type="button" autofocus id="btn-restart-cancel">${esc(t("common.cancel"))}</button>
+      <button class="btn danger-solid" type="button" id="btn-restart-ok">${esc(t(k.ok))}</button>
+    </div>
+  </div></dialog>`;
+  const dlg = $("dlg-restart") as HTMLDialogElement;
+  dlg.addEventListener("close", () => {
+    modalRoot.innerHTML = "";
+    (document.querySelector<HTMLElement>('[data-action="bulk-restart"]') ?? document.querySelector<HTMLElement>("[data-run-issue]"))?.focus();
+  });
+  dlg.showModal();
+}
+function closeRestartConfirm() {
+  ($("dlg-restart") as HTMLDialogElement | null)?.close();
 }
 
 function openRevoke(uid: Hex) {
@@ -1430,6 +1551,11 @@ document.addEventListener("click", (ev) => {
   const open = closest("[data-revoke-open]");
   if (open) return openRevoke(open.dataset.revokeOpen as Hex);
   if (closest("#btn-revoke-cancel") || closest("#btn-revoke-close")) return closeRevoke();
+  if (closest("#btn-restart-cancel")) return closeRestartConfirm();
+  if (closest("#btn-restart-ok")) {
+    closeRestartConfirm();
+    return restartBulk();
+  }
   if (closest("#btn-revoke-exec")) return void runRevoke();
 
   const act = closest("[data-action]");
@@ -1470,10 +1596,9 @@ document.addEventListener("click", (ev) => {
       case "bulk-resume":
         return void runBulkSign(true);
       case "bulk-restart":
-        state.bulk.session = null;
-        setIssueOut(null);
-        syncIssue();
-        return;
+        // 署名済みがあるときは、破棄してよいか既存のモーダル（dialog.modal）で確認する（レビュー P3-8）
+        if ((state.bulk.session?.items.length ?? 0) > 0) return openRestartConfirm();
+        return restartBulk();
       case "issue-again":
         issueForm.recipient = "";
         setIssueOut(null);
@@ -1493,6 +1618,7 @@ document.addEventListener("change", (ev) => {
   if (el.name === "rcpt") {
     readIssueForm();
     state.rcpt = el.value === "bulk" ? "bulk" : "single";
+    invalidateStaleSignedPayload();
     return render(el.id);
   }
   if (el.id === "f-bulk-file") {
@@ -1504,19 +1630,24 @@ document.addEventListener("change", (ev) => {
     readIssueForm();
     state.mode = el.value === "B" ? "B" : "A";
     state.modeTouched = true;
+    invalidateStaleSignedPayload();
     return render(el.id);
   }
   if (el.name === "exp") {
     readIssueForm();
     state.issue.preset = el.value as ExpiryPreset;
     delete state.fieldErrors.exp;
+    invalidateStaleSignedPayload();
     return render(el.id);
   }
   if (el.id === "chk-ack") {
     state.issue.ack = el.checked;
     return syncIssue();
   }
-  if (el.id === "sel-deadline" || el.id === "sel-deadline-r") state.deadlineDays = Number(el.value) || 3;
+  if (el.id === "sel-deadline" || el.id === "sel-deadline-r") {
+    state.deadlineDays = Number(el.value) || 3;
+    if (el.id === "sel-deadline") invalidateStaleSignedPayload();
+  }
 });
 
 document.addEventListener("input", (ev) => {
@@ -1526,6 +1657,7 @@ document.addEventListener("input", (ev) => {
     state.bulk.fileMsg = null;
     const m = $("bulk-file-msg");
     if (m) m.textContent = "";
+    invalidateStaleSignedPayload();
     updateBulkPanel();
   }
   if (el.id === "f-batch-tx") state.bulk.check.tx = el.value;
@@ -1533,6 +1665,7 @@ document.addEventListener("input", (ev) => {
     readIssueForm();
     updateBulkPanel();
   }
+  if (el.id === "f-event" || el.id === "f-category" || el.id === "f-desc" || el.id === "f-recipient" || el.id === "f-exp") invalidateStaleSignedPayload();
   if (el.id === "f-event" || el.id === "f-desc") {
     const c = document.querySelector(`[data-counter-for="${el.id}"]`);
     if (c) c.textContent = `${el.value.length}/${el.id === "f-event" ? 200 : 1000}`;
@@ -1602,12 +1735,66 @@ window.addEventListener("hashchange", () => {
   }
 });
 
+// ---------------------------------------------------------------- 入力が変わったら古い署名データを消す（レビュー P3-9）
+/**
+ * 署名済みパネル（1 人／まとめて）が出ている状態で、発行の入力（内容・相手・期限・方法）が変わったら、
+ * その署名データは画面の内容と合わなくなるので、パネルと payload を消す。
+ * 途中で中断した署名（ロック中）は入力欄が無効なので、ここには来ない。
+ */
+function invalidateStaleSignedPayload() {
+  const o = state.issue.out;
+  if (!o || (o.kind !== "signed" && o.kind !== "bulk-signed")) return;
+  if (o.kind === "bulk-signed") {
+    state.bulk.session = null;
+    state.bulk.check = { tx: "", busy: false, error: undefined };
+    payloads.delete("bulk");
+  } else payloads.delete("issue");
+  setIssueOut(null);
+}
+
+// ---------------------------------------------------------------- 署名の消失を防ぐ（レビュー P2-3）
+/**
+ * まとめて発行の署名が、まだ発行されていない状態で残っているか。
+ *  - 署名の途中（ウォレットの署名待ち = busy）
+ *  - 署名済みの分がある（中断中・署名完了パネル）で、結果（発行済み）が出ていない
+ * 署名はメモリにしか無いので、タブを閉じる・再読み込みすると消える。
+ */
+function hasUnissuedBulkSignatures(): boolean {
+  const sess = state.bulk.session;
+  if (!sess) return false;
+  const out = state.issue.out;
+  if (out?.kind === "bulk-issued") return false;
+  if (sess.items.length > 0) return true;
+  return state.issue.busy && out?.kind === "progress" && out.flow === "bulk-signed";
+}
+
+window.addEventListener("beforeunload", (ev) => {
+  if (!hasUnissuedBulkSignatures()) return;
+  ev.preventDefault();
+  // 文言はブラウザ標準の確認ダイアログになる（独自の文言は表示されない）
+  ev.returnValue = t("bulk.leaveWarning");
+});
+
 // ================================================================ 言語の切り替え
 // 全体を描画し直す（結果パネルもモデルから作り直すので、すべて新しい言語になる）。
 // フォーカスは選んだラジオに戻す（矢印キーで続けて切り替えられるように）。
 
 onLangChange((lang) => {
   render(`lang-${lang}`);
+  // 「最初からやり直す」の確認ダイアログが開いていれば、その文言も新しい言語にする
+  const rd = $("dlg-restart");
+  if (rd) {
+    const n = state.bulk.session?.items.length ?? 0;
+    const set = (sel: string, txt: string) => {
+      const e = rd.querySelector(sel);
+      if (e) e.textContent = txt;
+    };
+    const k = restartConfirmKeys();
+    set("#dlg-restart-t", t(k.title));
+    set(".modal-body p", t(k.body, { n }));
+    set("#btn-restart-cancel", t("common.cancel"));
+    set("#btn-restart-ok", t(k.ok));
+  }
   if (state.rv) {
     paintRevoke();
     const dlg = $("dlg-revoke") as HTMLDialogElement | null;

@@ -168,7 +168,10 @@ export function csvCell(v: string): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-/** 発行結果の CSV（UTF-8、先頭に BOM は付けない）。URL は Blockscout の Tx / アドレスページ。 */
+/** ダウンロードする CSV の先頭に付ける UTF-8 BOM（Excel での文字化け対策。ダウンロード時だけ付ける）。 */
+export const CSV_BOM = "\uFEFF";
+
+/** 発行結果の CSV（UTF-8。BOM は含まない。ダウンロード時に CSV_BOM を先頭に付ける）。URL は Blockscout の Tx / アドレスページ。 */
 export function buildResultsCsv(args: {
   rows: BulkResultRow[];
   badge: { eventName: string; category: string; description: string };

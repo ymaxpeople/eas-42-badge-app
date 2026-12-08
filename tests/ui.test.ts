@@ -22,7 +22,8 @@ import {
   renderBulkFeedback,
   renderBulkResult,
 } from "../src/ui";
-import { parseBulkInput } from "../src/bulk";
+import { CSV_BOM, buildResultsCsv, parseBulkInput } from "../src/bulk";
+
 
 // Node の navigator.languages は en になるため、このファイルの日本語アサーションは明示的に ja に固定する。
 beforeAll(() => setLang("ja", false));
@@ -302,5 +303,39 @@ describe("まとめて発行の画面部品", () => {
     expect(html).toContain(`https://testnet-scan.infinitedrive.xyz/address/${A1}`);
     expect(html).toContain("data-bulk-csv");
     expect(html).toContain('data-row-status="missing"');
+  });
+});
+
+describe("レビュー対応（P2-1 / P2-4 / P2-5 / P3-12）", () => {
+  const A1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+  const A2 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+  it("P2-1: CSV のヘッダー行があると、入力の行番号と表の No. がずれるので「（表の No.N）」を添える", () => {
+    const html = renderBulkFeedback(parseBulkInput(`address,name\n${A1},a\nbad,b\n${A2},c`), 18);
+    expect(html).toContain('data-bulk-error-line="3"');
+    expect(html).toContain("（表の No.2）");
+  });
+  it("P2-1: 1 行 1 件（ヘッダーなし）で行番号と No. が一致するときは添えない", () => {
+    const html = renderBulkFeedback(parseBulkInput(`${A1}\nbad\n${A2}`), 18);
+    expect(html).toContain('data-bulk-error-line="2"');
+    expect(html).not.toContain("表の No.");
+  });
+  it("P2-4: 結果パネルに「新しくまとめて発行」ボタン（bulk-restart）がある", () => {
+    const html = renderBulkResult({ txHash: ("0x" + "cd".repeat(32)) as `0x${string}`, rows: [{ recipient: A1, uid, status: "issued" }] });
+    expect(html).toContain('data-action="bulk-restart"');
+    expect(html).toContain("新しくまとめて発行");
+  });
+  it("P2-5: BOM は U+FEFF。buildResultsCsv 自体は BOM を含まない（ダウンロード時だけ付ける）", () => {
+    expect(CSV_BOM).toBe("\uFEFF");
+    const csv = buildResultsCsv({ rows: [], badge: { eventName: "e", category: "c", description: "" }, expirationTime: 0n, addressUrl: (a) => a });
+    expect(csv.charCodeAt(0)).not.toBe(0xfeff);
+    // BOM 付きで保存しても、読み込み側（parseBulkInput）は BOM を取り除く
+    expect(parseBulkInput(CSV_BOM + A1).valid).toEqual([A1]);
+  });
+  it("P3-12: 再開時のウォレット不一致は AppError のコードで分類され、辞書の文言（変数つき）になる", () => {
+    const f = friendlyError(new AppError("bulk-resume-wallet-mismatch", "再開できません", { signer: A1, current: A2 }));
+    expect(f.code).toBe("bulk-resume-wallet-mismatch");
+    expect(f.title).toBe("再開できません");
+    expect(f.body).toContain(A1);
+    expect(f.body).toContain(A2);
   });
 });

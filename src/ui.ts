@@ -108,6 +108,7 @@ export function friendlyError(err: unknown): FriendlyError {
     case "wallet-not-found": return single("error.walletNotFound");
     case "accounts-rejected": return single("error.accountsRejected");
     case "switch-failed": return { ...single("error.switchFailed"), action: "switch-network" };
+    case "bulk-resume-wallet-mismatch": return pair("error.resumeWalletMismatchTitle", "error.resumeWalletMismatchBody");
     default: return pair("error.genericTitle", "error.genericBody");
   }
 }
@@ -361,14 +362,30 @@ const ROW_ERR_KEY: Record<RowErrorCode, string> = {
 export const rowErrorText = (r: BulkRow): string =>
   r.error ? t(ROW_ERR_KEY[r.error.code], r.error.code === "duplicate" ? { first: r.error.firstLine ?? "" } : undefined) : "";
 
+/**
+ * 入力上の行番号（r.line。空行・CSV のヘッダー行も数える）と、表の No.（rows の中の 1 始まりの連番）の対応。
+ * 両者が違う行のエラー文には「（表の No.N）」を足して、どの行のことか迷わないようにする（レビュー P2-1）。
+ */
+export const tableNoByLine = (p: BulkParse): Map<number, number> => new Map(p.rows.map((r, i) => [r.line, i + 1]));
+
+/** エラー文。入力の行番号と表の No. が違うときだけ「（表の No.N）」を添える。 */
+export function rowErrorTextWithTableNo(r: BulkRow, tableNo: Map<number, number>): string {
+  let text = rowErrorText(r);
+  if (!r.error) return text;
+  const no = tableNo.get(r.line);
+  if (no !== undefined && no !== r.line) text += t("bulk.rowTableNo", { no });
+  return text;
+}
+
 const MAX_ROWS_SHOWN = 60;
 const MAX_ERRORS_SHOWN = 20;
 const clip = (s: string, n = 48) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** 件数の要約・バッチ全体のエラー・行ごとのエラー・確認用の一覧。入力のたびにここだけ差し替える（#bulk-feedback）。 */
 export function renderBulkFeedback(p: BulkParse, max: number): string {
-  if (p.rows.length === 0) return `<p class="hint" id="bulk-summary" data-bulk-total="0">${esc(t("bulk.summaryEmpty"))}</p><p class="hint">${esc(t("bulk.limitInfo", { max }))}</p>`;
+  if (p.rows.length === 0) return `<p class="hint" id="bulk-summary" data-bulk-total="0">${esc(t("bulk.summaryEmpty"))}</p><p class="hint">${esc(t("bulk.limitCurrent", { max }))}</p>`;
   const errs = p.rows.filter((r) => r.error);
+  const tableNo = tableNoByLine(p);
   const batchMsg =
     p.batchError === "tooMany"
       ? renderNotice("danger", t("bulk.batchTooMany", { n: p.valid.length, max }), "", `data-bulk-error="tooMany"`)
@@ -379,7 +396,7 @@ export function renderBulkFeedback(p: BulkParse, max: number): string {
         t("bulk.errorsTitle"),
         `<ul class="bulk-errors">${errs
           .slice(0, MAX_ERRORS_SHOWN)
-          .map((r) => `<li data-bulk-error-line="${r.line}"><strong>${esc(t("bulk.rowLine", { line: r.line }))}</strong> <span class="mono">${esc(clip(r.raw))}</span> — ${esc(rowErrorText(r))}</li>`)
+          .map((r) => `<li data-bulk-error-line="${r.line}"><strong>${esc(t("bulk.rowLine", { line: r.line }))}</strong> <span class="mono">${esc(clip(r.raw))}</span> — ${esc(rowErrorTextWithTableNo(r, tableNo))}</li>`)
           .join("")}${errs.length > MAX_ERRORS_SHOWN ? `<li>${esc(t("bulk.errorsMore", { n: errs.length - MAX_ERRORS_SHOWN }))}</li>` : ""}</ul>`,
         `data-bulk-error="rows"`,
       )
@@ -395,7 +412,7 @@ export function renderBulkFeedback(p: BulkParse, max: number): string {
       )
       .join("")}</tbody></table></div>${p.rows.length > MAX_ROWS_SHOWN ? `<p class="hint">… +${p.rows.length - MAX_ROWS_SHOWN}</p>` : ""}`;
   return `<p class="lead" id="bulk-summary" data-bulk-total="${p.counts.total}" data-bulk-ok="${p.counts.ok}" data-bulk-errors="${p.counts.error}" style="margin:var(--sp-3) 0">${esc(t("bulk.summary", { total: p.counts.total, ok: p.counts.ok, error: p.counts.error }))}</p>
-    <p class="hint">${esc(t("bulk.limitInfo", { max }))}</p>${batchMsg}${errList}${table}`;
+    <p class="hint">${esc(t("bulk.limitCurrent", { max }))}</p>${batchMsg}${errList}${table}`;
 }
 
 export type BulkResultModel = {
@@ -418,7 +435,7 @@ export function renderBulkResult(m: BulkResultModel, extraTech = ""): string {
           .map(
             (r, i) => `<tr data-row-status="${r.status}" data-recipient="${esc(r.recipient)}"><td>${i + 1}</td>
           <td>${renderAddress(r.recipient)}</td>
-          <td class="mono" data-out="uid">${r.uid ? `${esc(r.uid)} ${renderCopyButton(r.uid, t("common.copy"))}` : esc(t("common.none"))}</td>
+          <td class="mono" data-out="uid">${r.uid ? `<span class="uid" title="${esc(r.uid)}">${esc(r.uid)}</span> ${renderCopyButton(r.uid, t("common.copy"))}` : esc(t("common.none"))}</td>
           <td>${
             r.status === "issued"
               ? `<span class="status status--valid">${icon("i-check")}${esc(t("bulk.rowIssued"))}</span>`
@@ -429,6 +446,7 @@ export function renderBulkResult(m: BulkResultModel, extraTech = ""): string {
       <div class="actions" style="margin-top:8px">
         <button class="btn primary" type="button" data-bulk-csv>${esc(t("bulk.csvDownload"))}</button>
         <a class="btn" href="${esc(txUrl(m.txHash))}" target="_blank" rel="noopener noreferrer">${esc(t("bulk.viewTx"))}${icon("i-ext")}</a>
+        <button class="btn" type="button" data-action="bulk-restart">${esc(t("bulk.issueNew"))}</button>
       </div>
       <details class="tech"><summary>${esc(t("bulk.resultTech"))}</summary><div class="body"><dl class="kv">
         <dt>${esc(t("result.transaction"))}</dt><dd class="mono" data-out="tx">${link(txUrl(m.txHash), m.txHash)}</dd>

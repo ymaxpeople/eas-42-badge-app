@@ -15,6 +15,7 @@ export type AppErrorCode =
   | "wallet-not-found"
   | "accounts-rejected"
   | "switch-failed"
+  | "bulk-resume-wallet-mismatch"
   | "unknown";
 
 export class AppError extends Error {
