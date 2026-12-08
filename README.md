@@ -60,6 +60,19 @@ TEST42 は公式ドキュメント外のコミュニティ Faucet（https://test
   進行・結果は state に保持しているので、ウォレットの切替などで画面が再描画されても消えません。
 - 失敗時は `friendlyError()` で「何が起きたか＋どうすればよいか」に変換し、生のエラーは「エラーの詳細」に残します（ガス代不足 → 「署名モードに切り替える」ボタン）。
 
+### 1b. まとめて発行（`#/issue` の「受け取る人: まとめて発行」）
+
+同じ内容のバッジを複数の受取人に一度に発行します。詳細・根拠は [`docs/BULK.md`](docs/BULK.md)。
+
+- 受取人: 1 行 1 アドレス、または address 列のある CSV を貼る（`.csv` のアップロード可）。行ごとに形式・チェックサム・ゼロアドレス・重複を検証し、行番号つきでエラーと件数を表示。エラーがあると実行できません。
+- **署名の回数（正直な答え）**: デプロイ済みの EIP712Proxy の `multiAttestByDelegation` は **受取人ごとに署名が 1 つ必要**です（`signatures.length == data.length`）。
+  そのため「署名のみ」方式では **N 人 → 運営者の署名は N 回**（順番に署名・進捗表示・中断しても署名済みは保持して再開可）。ガス代は不要で、リレイヤーが 1 トランザクションで送ります。
+  ウォレットで直接発行する方式（`EAS.multiAttest`）なら**送信確認 1 回**（ガス代は発行者負担）。「1 回署名で N 人分」は、コントラクトを変えない限りできません。
+- **1 回の上限**: ブロックガス上限 10,000,000 に対して、内容の長さで **5〜18 件**（短い内容で 18、説明 300 文字で 12、最大長で 5。絶対上限 20）。実測と式は `docs/BULK.md`。超えるときは複数バッチに分けます。
+- リレイヤー: `npm run relay -- batch-payload.json [--dry-run] [--max-fee N] [--out result.json]`（従来のガードそのまま。既定のリレイヤー鍵は `/home/box/secrets/eas-42-relayer.key`）。
+- 発行後: 受取人ごとの UID 一覧（Blockscout リンク）と **CSV ダウンロード**。署名のみ方式では、リレイヤーの tx ハッシュを貼ると画面がチェーンから UID を読んで検証します。
+- 取り消しはバッジごと（まとめて取り消しは未実装）。
+
 ### 2. バッジを見る・取り消す（`#/view`、`#/view/0x…` で URL 共有可）
 
 アドレスを入力（ウォレット接続は不要。接続済みなら「自分のアドレスを入れる」）すると、そのアドレスが **recipient** のバッジを一覧します。
@@ -85,7 +98,7 @@ TEST42 は公式ドキュメント外のコミュニティ Faucet（https://test
 
 ヘッダーの言語スイッチャー（ラジオ。「日本語 / English / Español」）で切り替えます。設計は `/workspace/eas-42-badge-app-design/ui-proposal.md` §12。
 
-- **辞書**: `src/locales/ja.ts`（基準）、`en.ts`、`es.ts`（各 230 キー。型 `Messages` で欠落をコンパイル時に検出）。ランタイムは `src/i18n.ts`（`t()` / `tp()`＝複数形 / `fmtTime()` / `setLang()`）。`{name}` は自動エスケープ、`{name:html}` は組み立て済みの安全な HTML。
+- **辞書**: `src/locales/ja.ts`（基準）、`en.ts`、`es.ts`（各 303 キー。型 `Messages` で欠落をコンパイル時に検出）。ランタイムは `src/i18n.ts`（`t()` / `tp()`＝複数形 / `fmtTime()` / `setLang()`）。`{name}` は自動エスケープ、`{name:html}` は組み立て済みの安全な HTML。
 - **初期言語**: `localStorage`（`eas42.lang`）→ ブラウザの言語（`navigator.languages`）→ 日本語。
 - **保存はスイッチャーで選んだときだけ**（自動判定の結果は保存しません。他タブでの変更は `storage` イベントで追従）。`<html lang>`・`<title>`・meta description も切り替わります。
 - **結果はデータで持ち、描画時に翻訳**: 発行結果・署名完了パネル・取り消しダイアログ・エラー・フィールドエラー・接続エラーは「モデル」を `state` に持ち、言語を切り替えると全体が描き直されて新しい言語になります（HTML 文字列を保存しません）。
@@ -112,15 +125,17 @@ RELAYER_KEY_FILE=/home/box/secrets/relayer.key CONFIRM_REAL_BROADCAST=USER_APPRO
 - **ローカル（127.0.0.1 / localhost）以外の RPC へは、`CONFIRM_REAL_BROADCAST=USER_APPROVED` がないと送信しません。** このガードは検証より**先に**評価され（承認なしなら RPC を叩く前に終了コード 3）、
   既定の RPC はテストネットなので、実テストネットに送るには必ずユーザーの承認が必要です。
 - 送信は 毎回 `eth_call` でシミュレーション → ガス価格をその場で取得 → nonce を pending から取得 → ガス見積もり +20% → legacy tx。1 tx あたりの上限は 0.05 TEST42。
+- **まとめて発行ペイロード**（`type: eas-42-eip712proxy-delegated-attest-batch`）も同じコマンドで送れます（`multiAttestByDelegation`、N 件を 1 tx）。`--dry-run`（検証 + ガス見積もり、鍵は読まない）、`--max-fee <TEST42>`、`--out <file>`（結果 JSON）。テストネットで `RELAYER_KEY_FILE` 未指定なら既定は `/home/box/secrets/eas-42-relayer.key`（アドレスのみ表示）。詳細は [`docs/BULK.md`](docs/BULK.md)。
 - 出力: tx ハッシュ、UID、発行者／取り消し者、リレイヤーのアドレス、ガス代。
 - `RPC_URL` で RPC を変更できます（例: anvil フォーク `http://127.0.0.1:8545`）。
 
 ## テスト
 
 ```bash
-npm test             # 単体テスト 92 件（エンコード / EIP-712 / 署名ベクトル / 有効期限 / 取り消し / UI 部品・エラー分類 / 多言語辞書・言語判定・日時）。ネットワーク不要
+npm test             # 単体テスト 120 件（エンコード / EIP-712 / 署名ベクトル / 有効期限 / 取り消し / UI 部品・エラー分類 / 多言語辞書・言語判定・日時 / まとめて発行の検証・上限・CSV・ペイロード）。ネットワーク不要
 npm run test:live    # 実テストネットへの読み取り専用テスト（送信なし）
 npm run test:fork    # anvil フォーク E2E: 直接・署名のみ発行、有効期限、直接・署名のみ取り消し、各種拒否ケース、リレイヤーのガード（実チェーンには送らない）
+npm run test:fork-bulk  # まとめて発行の anvil フォーク E2E（ブロックガス上限 10M。署名 N 個 → リレイヤー、異常系、上限の実測、直接 multiAttest）
 npm run build        # 型チェック + ビルド
 npm run shot         # （初版の）スクリーンショット
 ```
@@ -141,6 +156,8 @@ CONFIRM_REAL_BROADCAST=USER_APPROVED TARGET=real npx tsx scripts/e2e-ui.ts
 npx tsx scripts/shot-states.ts
 ```
 
+まとめて発行の UI E2E: `TARGET=fork npx tsx scripts/e2e-bulk-ui.ts`（anvil を自動起動）／ `CONFIRM_REAL_BROADCAST=USER_APPROVED TARGET=real RECIPIENTS=5 npx tsx scripts/e2e-bulk-ui.ts`（署名者 = `ISSUER_KEY_FILE`、リレイヤー = `RELAYER_KEY_FILE`。受取人はその場で作る使い捨てアドレス）。`VW`/`VH`（ビューポート）、`UI_LANG` も指定可。
+
 進捗は `relay-out/e2e-<target>-state.json`（`.gitignore` 済み）に保存され、再実行しても完了済みのステップは送り直しません。
 実テストネットの実行結果（Tx ハッシュ・UID・ガス代）は [`docs/REAL-TESTNET-RUN.md`](docs/REAL-TESTNET-RUN.md) にあります。
 
@@ -149,7 +166,8 @@ npx tsx scripts/shot-states.ts
 ```
 src/chain.ts       テストネット設定・アドレス・スキーマ
 src/schema.ts      スキーマ文字列の解析/検証、abi.encode(string,string,string)
-src/eip712.ts      EIP712Proxy の Attest / Revoke 型付きデータ、署名分解、ペイロード JSON（発行・取り消し）
+src/eip712.ts      EIP712Proxy の Attest / Revoke 型付きデータ、署名分解、ペイロード JSON（発行・まとめて発行・取り消し）
+src/bulk.ts        まとめて発行: 貼り付け/CSV のパース・検証、ガス上限モデル、結果 CSV、Attested ログからの UID 抽出
 src/expiry.ts      有効期限の入力検証・プリセット、バッジの状態（有効/期限切れ/取り消し済み）
 src/proxyDomain.ts proxy のドメイン/typehash をオンチェーンから読む
 src/badges.ts      Blockscout / RPC(分割) でログ取得、getAttestation で状態確認
@@ -159,7 +177,8 @@ src/i18n.ts        t() / tp() / 言語判定・保存 / JST 日時 / 言語ス�
 src/errors.ts      AppError（コード付きエラー。画面文言はコードから辞書で引く）
 src/main.ts        画面の組み立て・状態（state）・操作（発行 / 閲覧 / 取り消し。イベント委譲）
 src/style.css      スタイル（CSS 変数のトークン。設計書の ui.css ＋ 末尾に実装側の小さな追加）
-scripts/relay.ts   リレイヤー CLI（relayCore.ts に検証・送信ロジック）
+scripts/relay.ts   リレイヤー CLI（relayCore.ts に検証・送信ロジック。まとめて発行にも対応）
+scripts/e2e-bulk-ui.ts / measure-batch-gas.ts   まとめて発行の UI E2E・ガス実測（フォーク専用）
 scripts/e2e-ui.ts / walletBridge.ts / shot-states.ts / shot-i18n.ts   UI E2E・モックウォレット橋渡し・状態別／多言語スクリーンショット
 tests/             単体 / 実テストネット読み取り / anvil フォーク E2E
 ```
@@ -167,7 +186,7 @@ tests/             単体 / 実テストネット読み取り / anvil フォー�
 ## 制限・注意
 
 - スペイン語（と英語）は機械翻訳の下書きです。公開前にネイティブの校正が必要です（上記「表示言語」参照）。
-- 取り消し・有効期限は実装済みです。multi-attest、resolver 付きスキーマ（`value` ≠ 0）は未対応で、`revocable=true` 固定です。
+- 取り消し・有効期限・まとめて発行は実装済みです。まとめて取り消し、resolver 付きスキーマ（`value` ≠ 0）は未対応で、`revocable=true` 固定です。
 - **取り消し方法は選べません**: 直接発行 → `EAS.revoke`、署名のみ発行 → `EIP712Proxy.revokeByDelegation`（EAS の仕様で一方に決まる）。設計書の「方法ラジオ」は、取り消しダイアログでは固定の説明文にしています。
 - 期限の表示判定はブラウザの現在時刻、EAS 側の判定はブロック時刻です。数秒〜ブロック間隔のずれがあり得ます。
 - 署名のみの取り消しの署名は、`deadline` までの間は何度でも（誰でも）送信できますが、1 回送信されると取り消し済みになり、以降は拒否されます。

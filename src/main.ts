@@ -6,6 +6,7 @@ import {
   EAS_ADDRESS,
   EIP712_PROXY_ADDRESS,
   EXPLORER_URL,
+  addressUrl,
   SCHEMA_REGISTRY_ADDRESS,
   TESTNET_CHAIN_ID,
   txUrl,
@@ -15,6 +16,7 @@ import { connectWallet, currentChainId, ensureChain, getProvider, signTypedDataV
 import { assertExpectedBadgeSchema, encodeBadgeData, type BadgeData } from "./schema";
 import {
   ZERO_BYTES32,
+  buildBatchPayload,
   buildPayload,
   buildRevokePayload,
   computeProxyRevokeTypeHash,
@@ -28,6 +30,7 @@ import {
   type ProxyDomain,
   type ProxyRevokeMessage,
 } from "./eip712";
+import { buildResultsCsv, estimateBatchGas, extractAttestedUids, maxBatchFor, parseBulkInput, type BulkParse } from "./bulk";
 import { MIN_EXPIRY_MARGIN_SEC, expiryInputFromPreset, parseExpiration, type ExpiryErrorCode, type ExpiryPreset } from "./expiry";
 import { AppError } from "./errors";
 import { applyDocumentLang, fmtTime, onLangChange, renderLangSwitcher, setLang, t, tp, type Lang } from "./i18n";
@@ -45,6 +48,11 @@ import {
   link,
   renderAddress,
   renderBadgeCard,
+  renderBulkCheck,
+  renderBulkFeedback,
+  renderBulkResult,
+  renderRecipientModeSeg,
+  type BulkResultModel,
   renderDeadlineSelect,
   renderErrorNotice,
   renderExpiryField,
@@ -69,19 +77,36 @@ type FieldErr = { key: string; vars?: Record<string, string | number> };
 
 /** 署名モードの完了パネルのデータ（署名データ本体は payloads に key で保持）。 */
 type SignedModel = {
-  kind: "issue" | "revoke";
+  kind: "issue" | "revoke" | "bulk";
   key: string;
   deadline: bigint;
   signer: Address;
-  digest: Hex;
+  digest?: Hex;
+  /** bulk: 署名した件数 */
+  count?: number;
   recipient?: Address;
   expirationTime?: bigint;
   targetName?: string;
   targetUid?: Hex;
 };
 
+/** まとめて発行の途中経過（署名の再開に使う）。署名はウォレットで 1 件ずつ行い、完了分をここに溜める。 */
+type BulkSession = {
+  recipients: Address[];
+  badge: BadgeData;
+  expirationTime: bigint;
+  deadline: bigint;
+  domain: ProxyDomain;
+  attester: Address;
+  items: { message: ProxyAttestMessage; signature: Hex }[];
+};
+
+type BulkIssued = { model: BulkResultModel; badge: BadgeData; expirationTime: bigint; issuer?: Address };
+
 type IssueOut =
-  | { kind: "progress"; flow: "issue-direct" | "issue-signed"; active: number; error: boolean; txHash?: Hex; err?: unknown }
+  | { kind: "progress"; flow: "issue-direct" | "issue-signed" | "bulk-direct" | "bulk-signed"; active: number; error: boolean; txHash?: Hex; err?: unknown; sign?: { done: number; total: number }; resumable?: boolean }
+  | { kind: "bulk-issued"; result: BulkIssued }
+  | { kind: "bulk-signed"; signed: SignedModel }
   | { kind: "issued"; recipient: Address; expirationTime: bigint; issuer: Address; txHash: Hex; uid: Hex | null; gasUsed: bigint; fee: bigint }
   | { kind: "signed"; signed: SignedModel };
 
@@ -114,6 +139,15 @@ const state = {
   /** フィールドエラーは文言ではなくキー（辞書）で持つ。 */
   fieldErrors: {} as Partial<Record<FieldKey, FieldErr>>,
   fieldWarn: { recipient: false },
+  /** 受取人の指定方法（1 人 / まとめて） */
+  rcpt: "single" as "single" | "bulk",
+  bulk: {
+    text: "",
+    fileMsg: null as null | FieldErr,
+    session: null as BulkSession | null,
+    result: null as BulkIssued | null,
+    check: { tx: "", busy: false, error: undefined as FieldErr | undefined },
+  },
   issue: {
     ack: false,
     preset: "none" as ExpiryPreset,
@@ -333,14 +367,16 @@ function renderIssue(): string {
         ${renderField({ id: "f-event", field: "event", label: t("issue.eventLabel"), required: true, hint: fieldHint("event"), invalid: fieldInvalid("event"), counter: { max: 200, value: f.eventName.length }, control: input("f-event", `maxlength="200" placeholder="${esc(t("issue.eventPlaceholder"))}"`, f.eventName) })}
         ${renderField({ id: "f-category", field: "category", label: t("issue.categoryLabel"), required: true, hint: fieldHint("category"), invalid: fieldInvalid("category"), control: `<input id="f-category" type="text" maxlength="100" list="cats" value="${esc(f.category)}" placeholder="${esc(t("issue.categoryPlaceholder"))}" /><datalist id="cats"><option value="attendance"><option value="staff"><option value="speaker"><option value="volunteer"><option value="contributor"></datalist>` })}
         ${renderField({ id: "f-desc", field: "desc", label: t("issue.descLabel"), optional: true, counter: { max: 1000, value: f.description.length }, full: true, control: `<textarea id="f-desc" maxlength="1000" placeholder="${esc(t("issue.descPlaceholder"))}">${esc(f.description)}</textarea>` })}
-        ${renderField({ id: "f-recipient", field: "recipient", label: t("issue.recipientLabel"), required: true, hint: fieldHint("recipient"), invalid: fieldInvalid("recipient"), full: true, control: input("f-recipient", `class="mono" placeholder="0x…" autocomplete="off" spellcheck="false"`, f.recipient) })}
+        ${renderRecipientModeSeg(state.rcpt)}
+        ${state.rcpt === "single" ? renderField({ id: "f-recipient", field: "recipient", label: t("issue.recipientLabel"), required: true, hint: fieldHint("recipient"), invalid: fieldInvalid("recipient"), full: true, control: input("f-recipient", `class="mono" placeholder="0x…" autocomplete="off" spellcheck="false"`, f.recipient) }) : renderBulkField()}
         ${renderExpiryField({ preset: state.issue.preset, custom: state.issue.custom, message: expiryMessage() })}
       </div>
       <div class="notice notice--warn" role="note">${icon("i-warn")}<div><strong>${esc(t("issue.publicTitle"))}</strong>${esc(t("issue.publicBody"))}</div></div>
       <div class="field"><label style="display:flex;gap:10px;align-items:flex-start;font-weight:400"><input type="checkbox" id="chk-ack" style="width:22px;height:22px;accent-color:var(--gold);flex:none;margin:0" ${state.issue.ack ? "checked" : ""}> ${esc(t("issue.ackLabel"))}</label></div>
 
       <h2 class="step-h"><span class="num" aria-hidden="true">2</span>${esc(t("issue.step2"))}</h2>
-      ${renderModeSelect({ name: "mode", value: state.mode, balance: state.balance })}
+      ${renderModeSelect({ name: "mode", value: state.mode, balance: state.balance, bulk: state.rcpt === "bulk" })}
+      ${state.rcpt === "bulk" ? `<div id="bulk-mode-notice">${renderBulkModeNotice()}</div>` : ""}
       ${state.mode === "B" ? renderDeadlineSelect({ id: "sel-deadline", days: state.deadlineDays }) : ""}
 
       <h2 class="step-h"><span class="num" aria-hidden="true">3</span>${esc(t("issue.step3"))}</h2>
@@ -354,13 +390,18 @@ function renderIssue(): string {
 
 function issueAction(): { label: string; disabled: boolean; reason: string; busy: boolean } {
   const signed = state.mode === "B";
-  const verb = t(signed ? "issue.actionSigned" : "issue.actionDirect");
+  const bulk = state.rcpt === "bulk";
+  const bp = bulk ? bulkParse() : null;
+  const bn = bp?.valid.length ?? 0;
+  const verb = bulk ? (bn > 0 ? t(signed ? "bulk.actionSigned" : "bulk.actionDirect", { n: bn }) : t("bulk.actionNone")) : t(signed ? "issue.actionSigned" : "issue.actionDirect");
   if (state.issue.busy) return { label: t("issue.actionBusy"), disabled: true, reason: "", busy: true };
   if (!hasProvider()) return { label: t("issue.actionNoWallet"), disabled: true, reason: t("issue.reasonNoWallet"), busy: false };
   if (state.schemaOk === false) return { label: verb, disabled: true, reason: t("issue.reasonSchemaStopped"), busy: false };
   let label = verb;
   if (!state.account) label = t(signed ? "issue.actionConnectSigned" : "issue.actionConnectDirect");
   else if (wrongNetwork()) label = t(signed ? "issue.actionSwitchSigned" : "issue.actionSwitchDirect");
+  if (bp && bp.rows.length === 0) return { label, disabled: true, reason: t("bulk.reasonNoRows"), busy: false };
+  if (bp && bp.batchError) return { label, disabled: true, reason: t(bp.batchError === "tooMany" ? "bulk.batchTooMany" : "bulk.reasonHasErrors", { n: bn, max: bulkMax() }), busy: false };
   if (!state.issue.ack) return { label, disabled: true, reason: t("issue.ackRequiredHint"), busy: false };
   return { label, disabled: false, reason: "", busy: false };
 }
@@ -394,8 +435,14 @@ function expirySummary(exp: bigint): string {
 function renderIssueOut(out: IssueOut | null): string {
   if (!out) return "";
   if (out.kind === "progress") {
-    return renderTxProgress(flowSteps(out.flow, out.active, out.error, out.txHash ? txLinkHtml(out.txHash) : undefined)) + (out.err ? renderErrorNotice(out.err) : "");
+    const resume =
+      out.resumable && out.sign
+        ? `<div class="notice notice--warn" role="status">${icon("i-warn")}<div><strong>${esc(t("bulk.interrupted", { done: out.sign.done, total: out.sign.total }))}</strong><div class="actions" style="margin-top:8px"><button class="btn primary" type="button" data-action="bulk-resume">${esc(t("bulk.resume"))}</button><button class="btn" type="button" data-action="bulk-restart">${esc(t("bulk.restart"))}</button></div></div></div>`
+        : "";
+    return renderTxProgress(flowSteps(out.flow, out.active, out.error, out.txHash ? txLinkHtml(out.txHash) : undefined, out.sign)) + (out.err ? renderErrorNotice(out.err) : "") + resume;
   }
+  if (out.kind === "bulk-signed") return renderSignedPanel(out.signed) + renderBulkCheck({ tx: state.bulk.check.tx, busy: state.bulk.check.busy, error: state.bulk.check.error });
+  if (out.kind === "bulk-issued") return renderBulkResult(out.result.model);
   if (out.kind === "signed") return renderSignedPanel(out.signed);
   return `
       <div class="notice notice--ok" role="status" data-result="attest-direct">
@@ -421,24 +468,27 @@ function renderIssueOut(out: IssueOut | null): string {
 
 /** 署名モードの完了パネル（発行・取り消しで共用）。オンチェーン由来の値（イベント名・UID・アドレス）は翻訳しない。 */
 function renderSignedPanel(m: SignedModel): string {
-  const issue = m.kind === "issue";
+  const issue = m.kind !== "revoke";
+  const bulk = m.kind === "bulk";
   const json = payloads.get(m.key)?.json ?? "";
-  const summaryHtml = issue
+  const summaryHtml = bulk
+    ? esc(t("bulk.signedSummary", { n: m.count ?? 0, expiration: expirySummary(m.expirationTime ?? 0n) }))
+    : issue
     ? `${t("signed.summaryRecipient", { recipient: renderAddress(m.recipient!) })} · ${esc(t("signed.summaryExpiration", { expiration: expirySummary(m.expirationTime ?? 0n) }))}`
     : esc(t("signed.summaryTarget", { name: m.targetName ?? m.targetUid ?? "" }));
   const techKv = `<dt>${esc(t(issue ? "signed.signerIssue" : "signed.signerRevoke"))}</dt><dd class="mono">${esc(m.signer)}${esc(t("signed.recoveredMatch"))}</dd>
           ${issue ? "" : `<dt>${esc(t("result.targetUid"))}</dt><dd class="mono">${m.targetUid}</dd>`}
           <dt>${esc(t("signed.signatureDeadline"))}</dt><dd>${esc(fmtTime(m.deadline))} (deadline=${m.deadline})</dd>
-          <dt>EIP-712 digest</dt><dd class="mono">${m.digest}</dd>`;
+          ${m.digest ? `<dt>EIP-712 digest</dt><dd class="mono">${m.digest}</dd>` : ""}`;
   return `
-    <div data-result="${issue ? "attest-signed" : "revoke-signed"}">
-      <div class="result-hero">${icon("i-info", "big info")}<div><h3>${esc(t(issue ? "signed.titleIssue" : "signed.titleRevoke"))}</h3>
+    <div data-result="${bulk ? "bulk-signed" : issue ? "attest-signed" : "revoke-signed"}"${bulk ? ` data-bulk-count="${m.count}"` : ""}>
+      <div class="result-hero">${icon("i-info", "big info")}<div><h3>${esc(bulk ? t("bulk.signedHeading", { n: m.count ?? 0 }) : t(issue ? "signed.titleIssue" : "signed.titleRevoke"))}</h3>
         <p class="hint" style="margin:0">${esc(t("signed.lead"))}</p></div></div>
       <p class="hint" style="margin:8px 0 0">${summaryHtml}</p>
       <ol style="margin:var(--sp-4) 0 0;padding-left:1.4em;font-size:var(--fs-sm)">
         <li>${esc(t("signed.step1"))}</li>
         <li>${esc(t("signed.step2"))}</li>
-        <li>${esc(t(issue ? "signed.step3Issue" : "signed.step3Revoke"))}</li>
+        <li>${esc(bulk ? t("bulk.signedStep3", { n: m.count ?? 0 }) : t(issue ? "signed.step3Issue" : "signed.step3Revoke"))}</li>
       </ol>
       ${renderNotice("info", t("signed.deadlineTitle", { time: fmtTime(m.deadline) }), esc(t("signed.deadlineBody")))}
       <div class="actions">
@@ -446,7 +496,7 @@ function renderSignedPanel(m: SignedModel): string {
         <button class="btn" type="button" data-copy="${m.key}">${esc(t("common.copy"))}</button>
       </div>
       <details class="tech"><summary>${esc(t("signed.techSummary"))}</summary><div class="body">
-        <p class="hint">${t("signed.operatorNote")}</p>
+        <p class="hint">${t(bulk ? "bulk.operatorNote" : "signed.operatorNote")}</p>
         <dl class="kv" style="margin-bottom:8px">${techKv}</dl>
         <pre class="json" data-payload-json="${m.key}">${esc(json)}</pre>
       </div></details>
@@ -691,6 +741,301 @@ async function runSignDelegated() {
   }
 }
 
+
+// ================================================================ まとめて発行（bulk）
+// 入力（テキスト）→ parseBulkInput → 検証つきの一覧。結果・進行はモデルで持ち、描画時に t() で文言を引く（言語切り替えに追従）。
+
+/** 現在のバッジ内容のデータ長（abi.encode 後のバイト数）。上限件数の計算に使う。 */
+function currentDataBytes(): number {
+  readIssueForm();
+  try {
+    const d = encodeBadgeData({ eventName: issueForm.eventName.trim(), category: issueForm.category.trim(), description: issueForm.description.trim() });
+    return (d.length - 2) / 2;
+  } catch {
+    return 0;
+  }
+}
+const bulkMax = () => maxBatchFor(currentDataBytes());
+const bulkParse = (): BulkParse => parseBulkInput(state.bulk.text, bulkMax());
+
+function renderBulkField(): string {
+  const p = bulkParse();
+  const msg = state.bulk.fileMsg ? `<p class="hint" id="bulk-file-msg">${esc(t(state.bulk.fileMsg.key, state.bulk.fileMsg.vars))}</p>` : `<p class="hint" id="bulk-file-msg"></p>`;
+  return `<div class="field full" data-field="bulk">
+    <label for="f-bulk">${esc(t("bulk.listLabel"))}<span class="req">${esc(t("common.required"))}</span></label>
+    <textarea id="f-bulk" class="mono" rows="6" spellcheck="false" autocomplete="off" placeholder="${esc(t("bulk.listPlaceholder"))}">${esc(state.bulk.text)}</textarea>
+    <div class="field-msg"><span class="msg">${esc(t("bulk.listHint"))}</span></div>
+    <div class="actions" style="margin-top:8px">
+      <label class="btn small" for="f-bulk-file">${esc(t("bulk.fileButton"))}</label>
+      <input id="f-bulk-file" class="sr-only" type="file" accept=".csv,.txt,text/csv,text/plain" />
+    </div>
+    ${msg}
+    <div id="bulk-feedback" aria-live="polite">${renderBulkFeedback(p, bulkMax())}</div>
+  </div>`;
+}
+
+function renderBulkModeNotice(): string {
+  const p = bulkParse();
+  const n = p.valid.length;
+  if (state.mode === "B") return renderNotice("info", t("bulk.signCountTitle", { n: n || "N" }), esc(t("bulk.signCountBody", { n: n || "N" })), `data-bulk-notice="signed"`);
+  const gas = `${(estimateBatchGas(Math.max(n, 1), currentDataBytes()) / 1e6).toFixed(2)}M`;
+  return renderNotice("info", t("bulk.directCountTitle"), esc(t("bulk.directCountBody", { n: n || "N", gas })), `data-bulk-notice="direct"`);
+}
+
+/** 入力が変わったとき、一覧・件数・注意書き・実行ボタンだけを更新する（フォーカスを奪わない）。 */
+function updateBulkPanel() {
+  const fb = $("bulk-feedback");
+  if (fb) fb.innerHTML = renderBulkFeedback(bulkParse(), bulkMax());
+  const n = $("bulk-mode-notice");
+  if (n) n.innerHTML = renderBulkModeNotice();
+  syncIssue();
+}
+
+function collectBulk(): { f: BadgeData; recipients: Address[]; expirationTime: bigint } | null {
+  readIssueForm();
+  const f = { eventName: issueForm.eventName, category: issueForm.category, description: issueForm.description, recipient: "0x0000000000000000000000000000000000000001" };
+  const v = validateIssue(f); // 受取人はダミー（まとめて発行では一覧側で検証）
+  applyField("event", v.errors.event ?? null);
+  applyField("category", v.errors.category ?? null);
+  if (v.errors.exp) state.fieldErrors.exp = v.errors.exp;
+  else delete state.fieldErrors.exp;
+  updateExpMsg();
+  const first = v.errors.event ? "f-event" : v.errors.category ? "f-category" : v.errors.exp ? (state.issue.preset === "custom" ? "f-exp" : "exp-" + state.issue.preset) : null;
+  if (first) {
+    $(first)?.focus();
+    return null;
+  }
+  const p = bulkParse();
+  if (p.batchError) {
+    $("f-bulk")?.focus();
+    return null;
+  }
+  return { f: { eventName: f.eventName.trim(), category: f.category.trim(), description: f.description.trim() }, recipients: p.valid, expirationTime: v.expirationTime! };
+}
+
+async function runBulkDirect() {
+  const v = collectBulk();
+  if (!v) return;
+  state.issue.busy = true;
+  syncIssue();
+  let idx = 0;
+  let tx: Hex | undefined;
+  const show = (i: number, error = false, err?: unknown) => {
+    idx = i;
+    setIssueOut({ kind: "progress", flow: "bulk-direct", active: i, error, txHash: tx, err });
+  };
+  show(0);
+  try {
+    const { account, walletClient } = await requireWallet();
+    await checkSchemaOnchain();
+    await refreshBalance(false);
+    if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（TEST42）が 0 です。");
+    const data = encodeBadgeData(v.f);
+    const request = {
+      schema: BADGE_SCHEMA_UID,
+      data: v.recipients.map((recipient) => ({ recipient, expirationTime: v.expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n })),
+    } as const;
+    const { request: simReq } = await publicClient.simulateContract({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "multiAttest", args: [[request]] });
+    show(1);
+    const hash = await walletClient.writeContract(simReq);
+    tx = hash;
+    show(2);
+    const receipt = await publicClient.waitForTransactionReceipt({ hash });
+    show(3);
+    if (receipt.status !== "success") throw new AppError("tx-failed", `トランザクションが失敗しました: ${hash}`);
+    const rows = extractAttestedUids(receipt.logs, v.recipients, EAS_ADDRESS).map((r) => ({ recipient: r.recipient, uid: r.uid, status: r.uid ? ("issued" as const) : ("missing" as const) }));
+    const result: BulkIssued = {
+      model: { txHash: hash, rows, gasUsed: receipt.gasUsed, feeWei: receipt.gasUsed * receipt.effectiveGasPrice },
+      badge: v.f,
+      expirationTime: v.expirationTime,
+      issuer: account,
+    };
+    state.bulk.result = result;
+    state.issue.ack = false;
+    const ack = $("chk-ack") as HTMLInputElement | null;
+    if (ack) ack.checked = false;
+    setIssueOut({ kind: "bulk-issued", result });
+    void refreshBalance();
+  } catch (err) {
+    show(idx, true, err);
+  } finally {
+    state.issue.busy = false;
+    syncIssue();
+  }
+}
+
+/**
+ * 署名のみ（EIP712Proxy.multiAttestByDelegation）。受取人 1 人につき 1 回、同じ形の Attest を署名する（署名は合計 N 回）。
+ * 途中で拒否・中断しても、署名済みの分は state.bulk.session に残り、「続きから署名する」で再開できる。
+ */
+async function runBulkSign(resume = false) {
+  let sess = resume ? state.bulk.session : null;
+  let v: ReturnType<typeof collectBulk> = null;
+  if (!resume) {
+    v = collectBulk();
+    if (!v) return;
+    state.bulk.session = null;
+  } else if (!sess) return;
+  state.issue.busy = true;
+  syncIssue();
+  let idx = 0;
+  const total = () => sess?.recipients.length ?? v!.recipients.length;
+  const show = (i: number, error = false, err?: unknown) => {
+    idx = i;
+    setIssueOut({ kind: "progress", flow: "bulk-signed", active: i, error, err, sign: { done: sess?.items.length ?? 0, total: total() }, resumable: error && !!sess });
+  };
+  show(0);
+  try {
+    const { account, provider } = await requireWallet();
+    await checkSchemaOnchain();
+    const pd = await readProxyDomain(publicClient);
+    state.proxyDomain = pd.domain;
+    if (!pd.typeHashMatches) throw new Error("EIP712Proxy の Attest typehash が想定と一致しません。");
+    if (pd.domain.chainId !== TESTNET_CHAIN_ID) throw new AppError("wrong-network", `proxy ドメインの chainId が ${pd.domain.chainId} です。`);
+    if (!sess) {
+      const block = await publicClient.getBlock();
+      sess = {
+        recipients: v!.recipients,
+        badge: v!.f,
+        expirationTime: v!.expirationTime,
+        deadline: block.timestamp + BigInt(state.deadlineDays) * 86_400n,
+        domain: pd.domain,
+        attester: account,
+        items: [],
+      };
+      state.bulk.session = sess;
+    } else if (sess.attester.toLowerCase() !== account.toLowerCase()) {
+      throw new Error(`再開できません: 署名を始めたウォレット ${sess.attester} と、接続中のウォレット ${account} が違います。`);
+    }
+    const data = encodeBadgeData(sess.badge);
+    const n = sess.recipients.length;
+    while (sess.items.length < n) {
+      show(1);
+      const recipient = sess.recipients[sess.items.length];
+      const message: ProxyAttestMessage = {
+        attester: sess.attester,
+        schema: BADGE_SCHEMA_UID,
+        recipient,
+        expirationTime: sess.expirationTime,
+        revocable: true,
+        refUID: ZERO_BYTES32,
+        data,
+        value: 0n,
+        deadline: sess.deadline,
+      };
+      const signature = await signTypedDataV4(provider, account, proxyAttestTypedData(sess.domain, message));
+      const recovered = await recoverProxyAttestSigner(sess.domain, message, signature);
+      if (recovered.toLowerCase() !== account.toLowerCase()) throw new Error(`署名の復元アドレス ${recovered} が接続ウォレット ${account} と一致しません。`);
+      sess.items.push({ message, signature });
+    }
+    show(2);
+    const payload = buildBatchPayload({ domain: sess.domain, attester: sess.attester, schema: BADGE_SCHEMA_UID, deadline: sess.deadline, items: sess.items, badge: sess.badge });
+    payloads.set("bulk", { json: JSON.stringify(payload, null, 2), filename: `eas-badge-bulk-payload-${n}-${Date.now()}.json` });
+    state.issue.ack = false;
+    const ack = $("chk-ack") as HTMLInputElement | null;
+    if (ack) ack.checked = false;
+    state.bulk.check = { tx: "", busy: false, error: undefined };
+    setIssueOut({ kind: "bulk-signed", signed: { kind: "bulk", key: "bulk", deadline: sess.deadline, signer: sess.attester, count: n, expirationTime: sess.expirationTime } });
+  } catch (err) {
+    show(idx, true, err);
+  } finally {
+    state.issue.busy = false;
+    syncIssue();
+  }
+}
+
+/** 運営が送信したトランザクションのハッシュから、受取人ごとの UID を表示する（読み取りのみ）。 */
+async function checkBatchTx() {
+  const sess = state.bulk.session;
+  const c = state.bulk.check;
+  if (!sess || c.busy) return;
+  const hash = ($("f-batch-tx") as HTMLInputElement | null)?.value.trim() ?? c.tx.trim();
+  c.tx = hash;
+  const refresh = () => setIssueOut(state.issue.out);
+  if (!/^0x[0-9a-fA-F]{64}$/.test(hash)) {
+    c.error = { key: "bulk.errTxFormat" };
+    refresh();
+    $("f-batch-tx")?.focus();
+    return;
+  }
+  c.busy = true;
+  c.error = undefined;
+  refresh();
+  try {
+    let receipt;
+    try {
+      receipt = await publicClient.getTransactionReceipt({ hash: hash as Hex });
+    } catch {
+      c.error = { key: "bulk.errTxNotFound" };
+      return;
+    }
+    if (receipt.status !== "success") {
+      c.error = { key: "bulk.errTxFailed" };
+      return;
+    }
+    const found = extractAttestedUids(receipt.logs, sess.recipients, EAS_ADDRESS);
+    // 発行者（proxy.getAttester）が署名者であることも確認する
+    const rows = await Promise.all(
+      found.map(async (r) => {
+        if (!r.uid) return { recipient: r.recipient, uid: null, status: "missing" as const };
+        const who = await publicClient.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [r.uid] });
+        return who.toLowerCase() === sess.attester.toLowerCase() ? { recipient: r.recipient, uid: r.uid, status: "issued" as const } : { recipient: r.recipient, uid: null, status: "missing" as const };
+      }),
+    );
+    const missing = rows.filter((r) => r.status === "missing").length;
+    if (missing > 0) {
+      c.error = { key: "bulk.errTxMismatch", vars: { n: missing } };
+      return;
+    }
+    const result: BulkIssued = {
+      model: { txHash: hash as Hex, rows, gasUsed: receipt.gasUsed, feeWei: receipt.gasUsed * receipt.effectiveGasPrice },
+      badge: sess.badge,
+      expirationTime: sess.expirationTime,
+      issuer: sess.attester,
+    };
+    state.bulk.result = result;
+    state.issue.out = { kind: "bulk-issued", result };
+  } finally {
+    c.busy = false;
+    refresh();
+  }
+}
+
+function downloadBulkCsv() {
+  const r = state.bulk.result;
+  if (!r) return;
+  const csv = buildResultsCsv({
+    rows: r.model.rows.map((x) => ({ recipient: x.recipient as Address, uid: (x.uid as Hex | null) ?? null, status: x.status === "issued" ? "issued" : "failed", txHash: r.model.txHash })),
+    badge: r.badge,
+    expirationTime: r.expirationTime,
+    addressUrl: (a) => addressUrl(a),
+  });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `eas-badge-bulk-result-${r.model.txHash.slice(2, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+async function loadBulkFile(file: File) {
+  if (file.size > 1_000_000) {
+    state.bulk.fileMsg = { key: "bulk.fileTooBig" };
+  } else {
+    try {
+      const text = await file.text();
+      state.bulk.text = text;
+      state.bulk.fileMsg = { key: "bulk.fileLoaded", vars: { name: file.name, n: text.split(/\r\n|\r|\n/).filter((l) => l.trim()).length } };
+      const ta = $("f-bulk") as HTMLTextAreaElement | null;
+      if (ta) ta.value = text;
+    } catch {
+      state.bulk.fileMsg = { key: "bulk.fileReadFailed" };
+    }
+  }
+  const m = $("bulk-file-msg");
+  if (m) m.textContent = state.bulk.fileMsg ? t(state.bulk.fileMsg.key, state.bulk.fileMsg.vars) : "";
+  updateBulkPanel();
+}
+
 async function runIssue() {
   if (state.issue.busy) return;
   if (!state.account || !state.walletClient) {
@@ -710,7 +1055,10 @@ async function runIssue() {
       /* requireWallet 側でエラー表示 */
     }
   }
-  if (state.mode === "A") await runDirectAttest();
+  if (state.rcpt === "bulk") {
+    if (state.mode === "A") await runBulkDirect();
+    else await runBulkSign();
+  } else if (state.mode === "A") await runDirectAttest();
   else await runSignDelegated();
 }
 
@@ -1063,6 +1411,8 @@ document.addEventListener("click", (ev) => {
   }
 
   if (closest("[data-run-issue]")) return void runIssue();
+  if (closest("[data-bulk-csv]")) return downloadBulkCsv();
+  if (closest("#btn-batch-check")) return void checkBatchTx();
   if (closest("#btn-search")) return void doSearch();
   if (closest("#btn-self") && state.account) {
     state.view.address = state.account;
@@ -1117,6 +1467,13 @@ document.addEventListener("click", (ev) => {
         render();
         return void doSearch();
       }
+      case "bulk-resume":
+        return void runBulkSign(true);
+      case "bulk-restart":
+        state.bulk.session = null;
+        setIssueOut(null);
+        syncIssue();
+        return;
       case "issue-again":
         issueForm.recipient = "";
         setIssueOut(null);
@@ -1131,6 +1488,16 @@ document.addEventListener("change", (ev) => {
   if (el.name === "lang") {
     // 言語の切り替え。ユーザーが選んだときだけ localStorage に保存する（persist=true）。
     setLang(el.value as Lang, true);
+    return;
+  }
+  if (el.name === "rcpt") {
+    readIssueForm();
+    state.rcpt = el.value === "bulk" ? "bulk" : "single";
+    return render(el.id);
+  }
+  if (el.id === "f-bulk-file") {
+    const f = el.files?.[0];
+    if (f) void loadBulkFile(f);
     return;
   }
   if (el.name === "mode") {
@@ -1154,6 +1521,18 @@ document.addEventListener("change", (ev) => {
 
 document.addEventListener("input", (ev) => {
   const el = ev.target as HTMLInputElement;
+  if (el.id === "f-bulk") {
+    state.bulk.text = el.value;
+    state.bulk.fileMsg = null;
+    const m = $("bulk-file-msg");
+    if (m) m.textContent = "";
+    updateBulkPanel();
+  }
+  if (el.id === "f-batch-tx") state.bulk.check.tx = el.value;
+  if (state.rcpt === "bulk" && (el.id === "f-event" || el.id === "f-category" || el.id === "f-desc")) {
+    readIssueForm();
+    updateBulkPanel();
+  }
   if (el.id === "f-event" || el.id === "f-desc") {
     const c = document.querySelector(`[data-counter-for="${el.id}"]`);
     if (c) c.textContent = `${el.value.length}/${el.id === "f-event" ? 200 : 1000}`;
@@ -1188,6 +1567,7 @@ document.addEventListener("focusout", (ev) => {
 document.addEventListener("keydown", (ev) => {
   const el = ev.target as HTMLElement;
   if (el.id === "v-address" && (ev as KeyboardEvent).key === "Enter") return void doSearch();
+  if (el.id === "f-batch-tx" && (ev as KeyboardEvent).key === "Enter") return void checkBatchTx();
   if (el.matches?.("[data-tab]")) {
     const k = (ev as KeyboardEvent).key;
     if (k === "ArrowLeft" || k === "ArrowRight") {

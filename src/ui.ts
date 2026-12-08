@@ -5,9 +5,11 @@
  */
 import { addressUrl, txUrl } from "./chain";
 import type { Badge } from "./badges";
+import { formatEther, type Hex } from "viem";
 import type { BadgeStatus, ExpiryPreset } from "./expiry";
 import { AppError, type AppErrorCode } from "./errors";
 import { fmtTime, t, tp } from "./i18n";
+import type { BulkParse, BulkRow, RowErrorCode } from "./bulk";
 
 export { fmtTime };
 
@@ -202,16 +204,17 @@ export function renderExpiryField(p: { preset: ExpiryPreset; custom: string; mes
   </div>`;
 }
 
-/** 発行方法のラジオカード。取り消しの方法は発行方法で決まる（EAS の仕様）ため、選択肢にはしない（ダイアログの説明文で示す）。 */
-export function renderModeSelect(p: { name: "mode"; value: "A" | "B"; balance: bigint | null }): string {
+/** 発行方法のラジオカード。取り消しの方法は発行方法で決まる（EAS の仕様）ため、選択肢にはしない（ダイアログの説明文で示す）。bulk=まとめて発行のときは文言を差し替える。 */
+export function renderModeSelect(p: { name: "mode"; value: "A" | "B"; balance: bigint | null; bulk?: boolean }): string {
   const id = (v: "a" | "b") => `${p.name}-${v}`;
   const zero = p.balance === 0n;
+  const k = (single: string, bulk: string) => t(p.bulk ? bulk : single);
   return `<fieldset class="mode-group" aria-label="${esc(t("mode.groupIssue"))}">
     <label class="mode"><input type="radio" name="${p.name}" id="${id("a")}" value="A" data-mode="A" ${p.value === "A" ? "checked" : ""}>
-      <h3>${esc(t("mode.issueDirectTitle"))}</h3><p>${esc(t("mode.issueDirectDesc"))}</p>
+      <h3>${esc(k("mode.issueDirectTitle", "bulk.directTitle"))}</h3><p>${esc(k("mode.issueDirectDesc", "bulk.directDesc"))}</p>
       <span class="tags"><span class="tag tag--need">${esc(t("mode.tagGasNeeded"))}</span></span></label>
     <label class="mode" ${zero ? `data-recommended="true" data-recommended-label="${esc(t("common.recommended"))}"` : ""}><input type="radio" name="${p.name}" id="${id("b")}" value="B" data-mode="B" ${p.value === "B" ? "checked" : ""}>
-      <h3>${esc(t("mode.issueSignedTitle"))}</h3><p>${esc(t("mode.issueSignedDesc"))}</p>
+      <h3>${esc(k("mode.issueSignedTitle", "bulk.signedTitle"))}</h3><p>${esc(k("mode.issueSignedDesc", "bulk.signedDesc"))}</p>
       <span class="tags"><span class="tag tag--free">${esc(t("mode.tagGasFree"))}</span><span class="tag tag--wait">${esc(t("mode.tagOperatorWait"))}</span></span></label>
   </fieldset>
   ${zero && p.value === "A" ? `<p class="hint" id="zero-hint">${esc(t("mode.zeroBalanceHint"))}</p>` : ""}`;
@@ -257,14 +260,16 @@ export function makeSteps(labels: { label: string; subHtml?: string }[], activeI
   }));
 }
 
-export type Flow = "issue-direct" | "issue-signed" | "revoke-direct" | "revoke-signed";
+export type Flow = "issue-direct" | "issue-signed" | "revoke-direct" | "revoke-signed" | "bulk-direct" | "bulk-signed";
 
 /** フローごとのステップ表（文言は t()）。txHtml は 3 番目のステップに出す Tx リンク。 */
-export function flowSteps(flow: Flow, active: number, error: boolean, txHtml?: string): Step[] {
+export function flowSteps(flow: Flow, active: number, error: boolean, txHtml?: string, progress?: { done: number; total: number }): Step[] {
   const approve = { label: t("steps.approveWallet"), subHtml: esc(t("steps.approveWalletSub")) };
   const sign = { label: t("steps.signWallet"), subHtml: esc(t("steps.signWalletSub")) };
   const L: { label: string; subHtml?: string }[] =
-    flow === "issue-direct"
+    flow === "bulk-signed"
+      ? [{ label: t("steps.checkContent") }, { label: t("bulk.signStep", { done: progress?.done ?? 0, total: progress?.total ?? 0 }), subHtml: esc(t("bulk.signStepSub")) }, { label: t("steps.buildPayload") }]
+      : flow === "issue-direct" || flow === "bulk-direct"
       ? [{ label: t("steps.checkContent") }, approve, { label: t("steps.sending"), subHtml: txHtml }, { label: t("steps.confirming") }]
       : flow === "issue-signed"
         ? [{ label: t("steps.checkContent") }, sign, { label: t("steps.buildPayload") }]
@@ -332,4 +337,118 @@ export function countByStatus(badges: Pick<Badge, "status">[]): Record<BadgeStat
   const c = { all: badges.length, valid: 0, expired: 0, revoked: 0 };
   for (const b of badges) c[b.status]++;
   return c;
+}
+
+// ---------------------------------------------------------------- まとめて発行（bulk）
+
+/** 「1 人に発行 / まとめて発行」の切り替え（既存の seg ＝ ラジオ式のセグメントを再利用）。 */
+export function renderRecipientModeSeg(mode: "single" | "bulk"): string {
+  const item = (v: "single" | "bulk", key: string) =>
+    `<label><input class="sr-only" type="radio" name="rcpt" id="rcpt-${v}" value="${v}" data-rcpt="${v}" ${mode === v ? "checked" : ""}>${esc(t(key))}</label>`;
+  return `<div class="field full" data-field="rcpt">
+    <span class="label" id="l-rcpt">${esc(t("bulk.recipientModeLabel"))}</span>
+    <div class="seg" role="radiogroup" aria-labelledby="l-rcpt">${item("single", "bulk.modeSingle")}${item("bulk", "bulk.modeBulk")}</div>
+  </div>`;
+}
+
+const ROW_ERR_KEY: Record<RowErrorCode, string> = {
+  format: "bulk.errFormat",
+  checksum: "bulk.errChecksum",
+  zero: "bulk.errZero",
+  duplicate: "bulk.errDuplicate",
+  "no-address": "bulk.errNoAddress",
+};
+export const rowErrorText = (r: BulkRow): string =>
+  r.error ? t(ROW_ERR_KEY[r.error.code], r.error.code === "duplicate" ? { first: r.error.firstLine ?? "" } : undefined) : "";
+
+const MAX_ROWS_SHOWN = 60;
+const MAX_ERRORS_SHOWN = 20;
+const clip = (s: string, n = 48) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** 件数の要約・バッチ全体のエラー・行ごとのエラー・確認用の一覧。入力のたびにここだけ差し替える（#bulk-feedback）。 */
+export function renderBulkFeedback(p: BulkParse, max: number): string {
+  if (p.rows.length === 0) return `<p class="hint" id="bulk-summary" data-bulk-total="0">${esc(t("bulk.summaryEmpty"))}</p><p class="hint">${esc(t("bulk.limitInfo", { max }))}</p>`;
+  const errs = p.rows.filter((r) => r.error);
+  const batchMsg =
+    p.batchError === "tooMany"
+      ? renderNotice("danger", t("bulk.batchTooMany", { n: p.valid.length, max }), "", `data-bulk-error="tooMany"`)
+      : "";
+  const errList = errs.length
+    ? renderNotice(
+        "danger",
+        t("bulk.errorsTitle"),
+        `<ul class="bulk-errors">${errs
+          .slice(0, MAX_ERRORS_SHOWN)
+          .map((r) => `<li data-bulk-error-line="${r.line}"><strong>${esc(t("bulk.rowLine", { line: r.line }))}</strong> <span class="mono">${esc(clip(r.raw))}</span> — ${esc(rowErrorText(r))}</li>`)
+          .join("")}${errs.length > MAX_ERRORS_SHOWN ? `<li>${esc(t("bulk.errorsMore", { n: errs.length - MAX_ERRORS_SHOWN }))}</li>` : ""}</ul>`,
+        `data-bulk-error="rows"`,
+      )
+    : "";
+  const shown = p.rows.slice(0, MAX_ROWS_SHOWN);
+  const table = `<div class="bulk-table-wrap"><table class="bulk-table" aria-label="${esc(t("bulk.tableLabel"))}">
+    <thead><tr><th scope="col">${esc(t("bulk.colNo"))}</th><th scope="col">${esc(t("bulk.colAddress"))}</th><th scope="col">${esc(t("bulk.colStatus"))}</th></tr></thead>
+    <tbody>${shown
+      .map((r, i) =>
+        r.error
+          ? `<tr data-row-status="error"><td>${i + 1}</td><td class="mono">${esc(clip(r.address ?? r.raw))}</td><td><span class="status status--revoked">${icon("i-ban")}${esc(t("bulk.rowError"))}</span></td></tr>`
+          : `<tr data-row-status="ok"><td>${i + 1}</td><td class="mono" title="${esc(r.address ?? "")}">${esc(r.address ?? "")}</td><td><span class="status status--valid">${icon("i-check")}${esc(t("bulk.rowOk"))}</span></td></tr>`,
+      )
+      .join("")}</tbody></table></div>${p.rows.length > MAX_ROWS_SHOWN ? `<p class="hint">… +${p.rows.length - MAX_ROWS_SHOWN}</p>` : ""}`;
+  return `<p class="lead" id="bulk-summary" data-bulk-total="${p.counts.total}" data-bulk-ok="${p.counts.ok}" data-bulk-errors="${p.counts.error}" style="margin:var(--sp-3) 0">${esc(t("bulk.summary", { total: p.counts.total, ok: p.counts.ok, error: p.counts.error }))}</p>
+    <p class="hint">${esc(t("bulk.limitInfo", { max }))}</p>${batchMsg}${errList}${table}`;
+}
+
+export type BulkResultModel = {
+  txHash: Hex;
+  rows: { recipient: string; uid: string | null; status: "issued" | "missing" }[];
+  gasUsed?: bigint;
+  feeWei?: bigint;
+};
+
+/** 発行結果（受取人ごとの UID・Blockscout へのリンク）。CSV ダウンロードのボタン付き。 */
+export function renderBulkResult(m: BulkResultModel, extraTech = ""): string {
+  const n = m.rows.filter((r) => r.status === "issued").length;
+  return `<div class="notice notice--ok" role="status" data-result="bulk-issued" data-bulk-issued="${n}">
+    ${icon("i-check", "big")}
+    <div><strong>${esc(t("bulk.resultTitle", { n }))}</strong>
+      <p class="hint" style="margin:6px 0 0">${esc(t("bulk.resultNote"))}</p>
+      <div class="bulk-table-wrap"><table class="bulk-table" aria-label="${esc(t("bulk.resultTitle", { n }))}">
+        <thead><tr><th scope="col">${esc(t("bulk.colNo"))}</th><th scope="col">${esc(t("bulk.colAddress"))}</th><th scope="col">${esc(t("bulk.colUid"))}</th><th scope="col">${esc(t("bulk.colStatus"))}</th></tr></thead>
+        <tbody>${m.rows
+          .map(
+            (r, i) => `<tr data-row-status="${r.status}" data-recipient="${esc(r.recipient)}"><td>${i + 1}</td>
+          <td>${renderAddress(r.recipient)}</td>
+          <td class="mono" data-out="uid">${r.uid ? `${esc(r.uid)} ${renderCopyButton(r.uid, t("common.copy"))}` : esc(t("common.none"))}</td>
+          <td>${
+            r.status === "issued"
+              ? `<span class="status status--valid">${icon("i-check")}${esc(t("bulk.rowIssued"))}</span>`
+              : `<span class="status status--revoked">${icon("i-ban")}${esc(t("bulk.rowMissing"))}</span>`
+          }</td></tr>`,
+          )
+          .join("")}</tbody></table></div>
+      <div class="actions" style="margin-top:8px">
+        <button class="btn primary" type="button" data-bulk-csv>${esc(t("bulk.csvDownload"))}</button>
+        <a class="btn" href="${esc(txUrl(m.txHash))}" target="_blank" rel="noopener noreferrer">${esc(t("bulk.viewTx"))}${icon("i-ext")}</a>
+      </div>
+      <details class="tech"><summary>${esc(t("bulk.resultTech"))}</summary><div class="body"><dl class="kv">
+        <dt>${esc(t("result.transaction"))}</dt><dd class="mono" data-out="tx">${link(txUrl(m.txHash), m.txHash)}</dd>
+        ${m.gasUsed !== undefined ? `<dt>${esc(t("bulk.gasTotal"))}</dt><dd data-out="fee">${m.gasUsed} gas${m.feeWei !== undefined ? ` ／ ${formatEther(m.feeWei)} TEST42` : ""}</dd>` : ""}
+        ${extraTech}
+      </dl></div></details>
+    </div>
+  </div>`;
+}
+
+/** 運営が送信したあとの結果確認フォーム（署名完了パネルの下に出す）。 */
+export function renderBulkCheck(p: { tx: string; busy: boolean; error?: { key: string; vars?: Record<string, string | number> } }): string {
+  return `<div class="notice notice--info" role="group" data-bulk-check>${icon("i-info")}<div>
+    <strong>${esc(t("bulk.checkTitle"))}</strong>
+    <p class="hint" style="margin:6px 0 8px">${esc(t("bulk.checkLead"))}</p>
+    <div class="field" data-field="batchtx" data-invalid="${p.error ? "true" : "false"}">
+      <label for="f-batch-tx">${esc(t("bulk.txLabel"))}</label>
+      <input id="f-batch-tx" type="text" class="mono" value="${esc(p.tx)}" placeholder="${esc(t("bulk.txPlaceholder"))}" autocomplete="off" spellcheck="false" />
+      <div class="field-msg" id="m-f-batch-tx">${p.error ? `${icon("i-warn")}<span class="msg">${esc(t(p.error.key, p.error.vars))}</span>` : ""}</div>
+    </div>
+    <div class="actions"><button class="btn" type="button" id="btn-batch-check" ${p.busy ? "disabled" : ""}>${p.busy ? `<span class="spin" aria-hidden="true"></span>${esc(t("bulk.checking"))}` : esc(t("bulk.checkButton"))}</button></div>
+  </div></div>`;
 }

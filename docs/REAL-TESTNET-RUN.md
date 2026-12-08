@@ -62,3 +62,31 @@ UI リデザイン前のバージョンで実施。
   （`scripts/e2e-ui.ts`、`scripts/shot-i18n.ts`）とユニットテストで検証しました（Tx の流れ・ID・data 属性は変更なし）。
 - 実行 1・2 とも、フォーク（anvil）でリハーサルしてから実チェーンで実行しています。
 - スクリーンショット: `/workspace/eas-42-badge-app-shots/v2/real-testnet-flow/`（実行 2）、`/workspace/eas-42-badge-app-shots/v2-real-flow-before-restyle/`（実行 1）。
+
+## まとめて発行（bulk）の実行記録 — 2026-12-08 15:51 JST
+
+ユーザー承認（2026-12-08 15:23 JST「まとめて発行を作る」）のもと、まとめて発行を UI（headless Chrome + モックウォレット）で実テストネットに **1 バッチ（5 件）** 送りました（`scripts/e2e-bulk-ui.ts`、TARGET=real）。
+先に anvil フォーク（ブロックガス上限 10M）で同じ操作をリハーサル済み。**デプロイヤーは使っていません**（リレイヤー専用ウォレットのみ）。鍵は記録・コミットしていません。
+
+- 署名者（発行者・残高 0 の専用鍵）: `0x598d7dF0dD3aDe8c045376755B4CDbC6Ec10B9Db` — **ウォレットの署名ダイアログは 5 回**（受取人 5 人 = 5 署名。ガス代なし）
+- リレイヤー（tx 送信者）: `0x80D14aD710bfB01d2814f38f4CCd8971232bA91a`（専用ウォレット）
+- 受取人: その場で生成した使い捨てアドレス（鍵は保存せず破棄。個人情報なし）。バッジ内容はテスト用の文言のみ（"Bulk Badge Test (EAS 42)" / test / "bulk issuance test - non-personal test text"、有効期限なし）
+- 送信前に `relay --dry-run`（検証 + シミュレーション）→ 送信。`CONFIRM_REAL_BROADCAST=USER_APPROVED` 使用。
+
+| 操作 | Tx ハッシュ（全桁） | ブロック | 時刻 | to | ガス | ガス価格 | 手数料 (TEST42) |
+|---|---|---|---|---|---|---|---|
+| まとめて発行 5 件（`multiAttestByDelegation`） | `0x07b8568fd58963be4a1d0eb1fff7443b2ff2ef38e90de6f81ff447a1690ea85f` | 5007496 | 2026-12-08 15:51:09 JST | EIP712Proxy | 2,167,766（1 件あたり約 433,553） | 5.625 gwei | 0.01219368375 |
+
+- 状態: RPC の receipt で `success`。`Attested` ログ 5 件。各 UID の `EAS.getAttestation`（recipient・schema・未取り消し）と `proxy.getAttester(uid)` = 署名者を RPC で独立に確認。Blockscout（https://testnet-scan.infinitedrive.xyz/tx/0x07b8568fd58963be4a1d0eb1fff7443b2ff2ef38e90de6f81ff447a1690ea85f）にも反映済み。
+- 手数料の合計（この実行）: **0.01219368375 TEST42**（上限 0.05 TEST42 以内）。リレイヤー残高: 0.5 → 0.48780631625 TEST42（15:52 JST、減少 = tx のガス代と一致）。
+
+| # | 受取人 | UID |
+|---|---|---|
+| 1 | `0x9CE608315B559Ab5D1577A2BE7a24D66E1fa6F43` | `0x6eaecef1df506ce06183b5c7f4de3be64d4f5100e7a67b76d5ebce9c7cc373c8` |
+| 2 | `0xeb3f6d7065b80DFBbaF1223e5C1F83fE0b5a4b94` | `0xaf85a29ecfa847c9be006303b18c9799531e0326043bd7da028968d0f0f8706b` |
+| 3 | `0x36Da1fD14420D69DD93ec5Dc62ed220393080B07` | `0x8e36a0a56b4c37951ebc070f1cc5f84117095d86ff324605c01b9cc54e22bc3d` |
+| 4 | `0x35d05c4B0702702473a0Ab3F463131F2c1CCc0d9` | `0x5a8c1e9845bb5c8fc49426fe83ad208701f7a8ccbe55218e7ae76f3176e157e0` |
+| 5 | `0xC210AA1CDF271EE99F584171ea8fBfD180BA9305` | `0x93d96b33c68e3311c22eb1068a7d4747d4fd9120ae811432ef502687758dfb29` |
+
+- 画面の結果表・CSV ダウンロード（`result.csv`）の内容が、リレイヤー出力・チェーン上の値と一致することを E2E で確認（スクリーンショット: `/workspace/eas-42-badge-app-shots/v3/`）。
+- 通算（この文書の全実行）: 10 Tx + 1 Tx（まとめて発行）。デプロイヤーの手数料は上の「合計」のまま（0.0166900050 TEST42）。

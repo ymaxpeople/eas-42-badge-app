@@ -386,3 +386,19 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.7); }
 .field-msg .icon { margin-top: 3px; }
 .badge-foot .btn .icon { font-size: 14px; }
 .steps li > span { min-width: 0; }
+
+/* ---------- 19. まとめて発行（bulk）の追加分 ----------
+   既存トークンと既存部品（.status / .notice / .mono / .seg / .field）だけで構成。新しい色・影は使わない。 */
+.field textarea.mono { min-height: 8.5em; line-height: 1.5; }
+.bulk-table-wrap { margin: var(--sp-3) 0; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-md); max-width: 100%; }
+.bulk-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.bulk-table th, .bulk-table td { padding: var(--sp-2) var(--sp-3); text-align: left; vertical-align: middle; border-bottom: 1px solid var(--line); }
+.bulk-table th { color: var(--muted); font-weight: 600; font-size: var(--fs-xs); background: var(--surface-2); white-space: nowrap; }
+.bulk-table tbody tr:last-child td { border-bottom: 0; }
+.bulk-table td:first-child, .bulk-table th:first-child { width: 3.2em; color: var(--muted); }
+.bulk-table td .mono { white-space: normal; }
+.bulk-table tr[data-row-status="error"] td:nth-child(2) { color: var(--danger-text); }
+.bulk-errors { margin: var(--sp-2) 0 0; padding-left: 1.2em; font-size: var(--fs-sm); }
+.bulk-errors li { margin: 2px 0; }
+[data-result="bulk-issued"] .bulk-table { min-width: 560px; }
+.notice > div { min-width: 0; } /* 結果の表（横スクロールは .bulk-table-wrap の中だけ）がページ幅を押し広げないように */

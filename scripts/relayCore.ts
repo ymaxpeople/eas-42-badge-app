@@ -21,6 +21,8 @@ import {
 } from "../src/chain";
 import {
   joinSignature,
+  batchDomain,
+  batchItemMessage,
   payloadDomain,
   payloadMessage,
   recoverProxyAttestSigner,
@@ -28,11 +30,13 @@ import {
   revokePayloadDomain,
   revokePayloadMessage,
   type AnyPayload,
+  type DelegatedAttestBatchPayload,
   type DelegatedAttestPayload,
   type DelegatedRevokePayload,
   type ProxyDomain,
 } from "../src/eip712";
 import { decodeBadgeData } from "../src/schema";
+import { BLOCK_GAS_LIMIT, maxBatchFor } from "../src/bulk";
 
 export const ATTESTED_TOPIC0 = "0x8bf46bf4cfd674fa735a3d63ec1c9ad4153f033c290341f3a588b75685141b35";
 export const REVOKED_TOPIC0 = "0xf930a6e2523c9cc298691873087a740550b8fc85a0680830414c148ed927f615";
@@ -194,8 +198,53 @@ export async function verifyRevokePayload(payload: DelegatedRevokePayload, clien
   return { signer, digestDomainSeparator: localSep, onchainDomainSeparator: onSep, errors, warnings };
 }
 
+/** まとめて発行ペイロードの送信前検証（読み取りのみ）。1 件でも不正なら送信しない。 */
+export async function verifyBatchPayload(payload: DelegatedAttestBatchPayload, client: PublicClient): Promise<VerifyResult> {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const domain = batchDomain(payload);
+  const { localSep, onSep } = await verifyCommon(domain, payload.schema, 0n, BigInt(payload.deadline), client, errors);
+  const n = payload.items.length;
+  const dataBytes = payload.items.length ? (payload.items[0].data.length - 2) / 2 : 0;
+  const maxN = maxBatchFor(Math.max(...payload.items.map((it) => (it.data.length - 2) / 2), dataBytes));
+  if (n > maxN) errors.push(`件数 ${n} が、この内容での 1 回あたりの上限 ${maxN} 件（ブロックガス上限 10,000,000 に収まる目安）を超えています`);
+  const block = await client.getBlock();
+  const seenRecipients = new Set<string>();
+  const seenSigs = new Set<string>();
+  for (let i = 0; i < n; i++) {
+    const tag = `items[${i}]`;
+    const message = batchItemMessage(payload, i);
+    if (message.recipient === ZERO_ADDR) errors.push(`${tag}: 受取人がゼロアドレスです`);
+    if (seenRecipients.has(message.recipient.toLowerCase())) errors.push(`${tag}: 受取人 ${message.recipient} が重複しています`);
+    seenRecipients.add(message.recipient.toLowerCase());
+    if (message.value !== 0n) errors.push(`${tag}: value が 0 ではありません（resolver への送金は未対応）`);
+    if (!message.revocable) warnings.push(`${tag}: revocable=false です`);
+    try {
+      decodeBadgeData(message.data);
+    } catch {
+      errors.push(`${tag}: data をスキーマ（string,string,string）としてデコードできません`);
+    }
+    if (message.expirationTime !== 0n && message.expirationTime <= block.timestamp) {
+      errors.push(`${tag}: expirationTime（${message.expirationTime}）が過去です（現在 ${block.timestamp}）`);
+    }
+    const sig = payload.items[i].signature;
+    const sigKey = `${sig.r}${sig.s}`.toLowerCase();
+    if (seenSigs.has(sigKey)) errors.push(`${tag}: 署名が他の件と同じです（署名の使い回しは proxy が拒否します）`);
+    seenSigs.add(sigKey);
+    try {
+      const signer = await recoverProxyAttestSigner(domain, message, joinSignature({ v: sig.v, r: sig.r, s: sig.s }));
+      if (getAddress(signer) !== getAddress(payload.attester)) errors.push(`${tag}: 署名者 ${signer} が attester ${payload.attester} と一致しません`);
+    } catch (e) {
+      errors.push(`${tag}: 署名を復元できません: ${(e as Error).message}`);
+    }
+  }
+  return { signer: payload.attester, digestDomainSeparator: localSep, onchainDomainSeparator: onSep, errors, warnings };
+}
+
 export async function verifyAny(p: AnyPayload, client: PublicClient): Promise<VerifyResult> {
-  return p.kind === "attest" ? verifyPayload(p.payload, client) : verifyRevokePayload(p.payload, client);
+  if (p.kind === "attest") return verifyPayload(p.payload, client);
+  if (p.kind === "attest-batch") return verifyBatchPayload(p.payload, client);
+  return verifyRevokePayload(p.payload, client);
 }
 
 export type RelayResult = {
@@ -213,14 +262,14 @@ export type RelayResult = {
 
 /** legacy tx。ガス価格はその場で取得し、nonce は pending から取り直す（古い値を使い回さない）。 */
 async function sendWithGuards(
-  opts: { rpcUrl: string; keyFile: string },
+  opts: { rpcUrl: string; keyFile: string; maxFee?: number },
   build: (client: PublicClient, account: ReturnType<typeof loadKeyFromFile>) => Promise<{
     request: { address: Address; abi: typeof proxyAbi; functionName: string; args: unknown[] };
   }>,
 ) {
   const account = loadKeyFromFile(opts.keyFile);
-  const client = createPublicClient({ chain: testnetChain, transport: http(opts.rpcUrl) });
-  const wallet = createWalletClient({ account, chain: testnetChain, transport: http(opts.rpcUrl) });
+  const client = createPublicClient({ chain: testnetChain, transport: http(opts.rpcUrl, { timeout: 120_000 }) });
+  const wallet = createWalletClient({ account, chain: testnetChain, transport: http(opts.rpcUrl, { timeout: 120_000 }) });
   const { request } = await build(client, account);
   const gasPrice = await client.getGasPrice();
   const nonce = await client.getTransactionCount({ address: account.address, blockTag: "pending" });
@@ -231,10 +280,16 @@ async function sendWithGuards(
     functionName: request.functionName as never,
     args: request.args as never,
   } as never);
-  const gasLimit = (gas * 12n) / 10n;
+  // +20% の余裕。ただしブロックガス上限（実チェーンは 10,000,000）を超えるとトランザクション自体が拒否されるため、その 99% で頭打ちにする。
+  const gasLimit = (() => {
+    const padded = (gas * 12n) / 10n;
+    const ceiling = (BigInt(BLOCK_GAS_LIMIT) * 99n) / 100n;
+    return padded > ceiling && gas <= ceiling ? ceiling : padded;
+  })();
   const maxFee = gasLimit * gasPrice;
-  if (Number(formatEther(maxFee)) > MAX_FEE_TEST42) {
-    throw new Error(`想定ガス代 ${formatEther(maxFee)} TEST42 が上限 ${MAX_FEE_TEST42} を超えるため送信しません`);
+  const feeCap = opts.maxFee ?? MAX_FEE_TEST42;
+  if (Number(formatEther(maxFee)) > feeCap) {
+    throw new Error(`想定ガス代 ${formatEther(maxFee)} TEST42 が上限 ${feeCap} を超えるため送信しません（--max-fee で明示的に引き上げ可）`);
   }
   const txHash = await wallet.writeContract({
     ...request,
@@ -252,7 +307,7 @@ async function sendWithGuards(
 
 export async function submitPayload(
   payload: DelegatedAttestPayload,
-  opts: { rpcUrl: string; keyFile: string },
+  opts: { rpcUrl: string; keyFile: string; maxFee?: number },
 ): Promise<RelayResult> {
   const message = payloadMessage(payload);
   const sig = payload.signature;
@@ -305,7 +360,7 @@ export async function submitPayload(
 
 export async function submitRevokePayload(
   payload: DelegatedRevokePayload,
-  opts: { rpcUrl: string; keyFile: string },
+  opts: { rpcUrl: string; keyFile: string; maxFee?: number },
 ): Promise<RelayResult> {
   const message = revokePayloadMessage(payload);
   const sig = payload.signature;
@@ -344,7 +399,76 @@ export async function submitRevokePayload(
   };
 }
 
-export async function submitAny(p: AnyPayload, opts: { rpcUrl: string; keyFile: string }): Promise<RelayResult> {
+export type BatchRelayResult = {
+  kind: "attest-batch";
+  txHash: Hex;
+  attester: Address;
+  relayer: Address;
+  items: { recipient: Address; uid: Hex; issuer: Address }[];
+  gasUsed: bigint;
+  effectiveGasPrice: bigint;
+  feeWei: bigint;
+  blockNumber: bigint;
+};
+
+export function batchRequest(payload: DelegatedAttestBatchPayload) {
+  return {
+    schema: payload.schema,
+    data: payload.items.map((it) => ({
+      recipient: it.recipient,
+      expirationTime: BigInt(it.expirationTime),
+      revocable: it.revocable,
+      refUID: it.refUID,
+      data: it.data,
+      value: BigInt(it.value),
+    })),
+    signatures: payload.items.map((it) => ({ v: it.signature.v < 27 ? it.signature.v + 27 : it.signature.v, r: it.signature.r, s: it.signature.s })),
+    attester: payload.attester,
+    deadline: BigInt(payload.deadline),
+  } as const;
+}
+
+/** まとめて発行を 1 トランザクションで送る（multiAttestByDelegation）。UID は Attested ログの順（= items の順）。 */
+export async function submitBatchPayload(
+  payload: DelegatedAttestBatchPayload,
+  opts: { rpcUrl: string; keyFile: string; maxFee?: number },
+): Promise<BatchRelayResult> {
+  const req = batchRequest(payload);
+  const { account, client, receipt, txHash } = await sendWithGuards(opts, async (client, account) => {
+    const sim = await client.simulateContract({
+      account,
+      address: EIP712_PROXY_ADDRESS,
+      abi: proxyAbi,
+      functionName: "multiAttestByDelegation",
+      args: [[req]],
+    });
+    return { request: { address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "multiAttestByDelegation", args: [...sim.request.args] as unknown[] } };
+  });
+  const logs = receipt.logs.filter((l) => l.address.toLowerCase() === EAS_ADDRESS.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0);
+  if (logs.length !== payload.items.length) throw new Error(`Attested ログが ${logs.length} 件です（想定 ${payload.items.length}）`);
+  const items: BatchRelayResult["items"] = [];
+  for (let i = 0; i < logs.length; i++) {
+    const uid = logs[i].data as Hex;
+    // 順序の検証: ログの受取人（indexed topic1）が items[i] と一致すること
+    const recipientTopic = getAddress(("0x" + logs[i].topics[1]!.slice(26)) as Address);
+    if (recipientTopic !== getAddress(payload.items[i].recipient)) throw new Error(`Attested ログ ${i} の受取人が items[${i}] と一致しません`);
+    const issuer = await client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uid] });
+    items.push({ recipient: payload.items[i].recipient, uid, issuer });
+  }
+  return {
+    kind: "attest-batch",
+    txHash,
+    attester: payload.attester,
+    relayer: account.address,
+    items,
+    gasUsed: receipt.gasUsed,
+    effectiveGasPrice: receipt.effectiveGasPrice,
+    feeWei: receipt.gasUsed * receipt.effectiveGasPrice,
+    blockNumber: receipt.blockNumber,
+  };
+}
+
+export async function submitAny(p: Exclude<AnyPayload, { kind: "attest-batch" }>, opts: { rpcUrl: string; keyFile: string; maxFee?: number }): Promise<RelayResult> {
   return p.kind === "attest" ? submitPayload(p.payload, opts) : submitRevokePayload(p.payload, opts);
 }
 

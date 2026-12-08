@@ -388,8 +388,130 @@ export function revokePayloadDomain(p: DelegatedRevokePayload): ProxyDomain {
   };
 }
 
+// ---------------------------------------------------------------- まとめて発行（EIP712Proxy.multiAttestByDelegation）
+/**
+ * 出典: EIP712Proxy.sol（eas-contracts e6e9702）
+ *   multiAttestByDelegation(MultiDelegatedProxyAttestationRequest[]) — 1 要素 = { schema, data[], signatures[], attester, deadline }
+ *   data[j] ごとに「単発の Attest と同じ型付きデータ」の署名が 1 つずつ必要（signatures.length == data.length）。
+ *   → 署名は受取人の数 N だけ必要。1 回の署名で N 件、は（デプロイ済みの proxy では）できない。
+ *   同じ署名の再利用は UsedSignature で拒否される。署名は schema/attester/deadline を共有し、recipient（と data）だけが違う。
+ */
+export const BATCH_PAYLOAD_TYPE = "eas-42-eip712proxy-delegated-attest-batch" as const;
+
+export type DelegatedAttestBatchPayload = {
+  type: typeof BATCH_PAYLOAD_TYPE;
+  version: 1;
+  chainId: number;
+  proxy: Address;
+  domain: { name: string; version: string; chainId: number; verifyingContract: Address };
+  schema: Hex;
+  attester: Address;
+  deadline: string;
+  items: {
+    recipient: Address;
+    expirationTime: string;
+    revocable: boolean;
+    refUID: Hex;
+    data: Hex;
+    value: string;
+    signature: { v: number; r: Hex; s: Hex };
+  }[];
+  badge?: { eventName: string; category: string; description: string };
+  createdAt?: string;
+};
+
+export function buildBatchPayload(args: {
+  domain: ProxyDomain;
+  attester: Address;
+  schema: Hex;
+  deadline: bigint;
+  items: { message: ProxyAttestMessage; signature: Hex }[];
+  badge?: { eventName: string; category: string; description: string };
+  now?: Date;
+}): DelegatedAttestBatchPayload {
+  return {
+    type: BATCH_PAYLOAD_TYPE,
+    version: 1,
+    chainId: args.domain.chainId,
+    proxy: args.domain.verifyingContract,
+    domain: { ...args.domain },
+    schema: args.schema,
+    attester: args.attester,
+    deadline: args.deadline.toString(),
+    items: args.items.map(({ message: m, signature }) => ({
+      recipient: m.recipient,
+      expirationTime: m.expirationTime.toString(),
+      revocable: m.revocable,
+      refUID: m.refUID,
+      data: m.data,
+      value: m.value.toString(),
+      signature: splitSignature(signature),
+    })),
+    ...(args.badge ? { badge: args.badge } : {}),
+    createdAt: (args.now ?? new Date()).toISOString(),
+  };
+}
+
+export function parseBatchPayload(input: unknown): DelegatedAttestBatchPayload {
+  req(isObj(input), "オブジェクトではありません");
+  const p = input as Record<string, unknown>;
+  req(p.type === BATCH_PAYLOAD_TYPE, `type が "${BATCH_PAYLOAD_TYPE}" ではありません`);
+  req(p.version === 1, "version が 1 ではありません");
+  req(isObj(p.domain), "domain がありません");
+  const d = p.domain as Record<string, unknown>;
+  req(typeof d.name === "string" && typeof d.version === "string", "domain.name/version が文字列ではありません");
+  req(typeof d.chainId === "number", "domain.chainId が数値ではありません");
+  req(typeof d.verifyingContract === "string" && ADDR.test(d.verifyingContract), "domain.verifyingContract が不正です");
+  req(typeof p.attester === "string" && ADDR.test(p.attester), "attester が不正です");
+  req(typeof p.schema === "string" && HEX32.test(p.schema), "schema が不正です");
+  req(typeof p.deadline === "string" && UINT.test(p.deadline), "deadline が 10 進文字列ではありません");
+  req(Array.isArray(p.items) && p.items.length > 0, "items が空です");
+  const seen = new Set<string>();
+  (p.items as unknown[]).forEach((it, i) => {
+    req(isObj(it), `items[${i}] がオブジェクトではありません`);
+    const m = it as Record<string, unknown>;
+    req(typeof m.recipient === "string" && ADDR.test(m.recipient), `items[${i}].recipient が不正です`);
+    req(typeof m.refUID === "string" && HEX32.test(m.refUID), `items[${i}].refUID が不正です`);
+    req(typeof m.data === "string" && HEX.test(m.data), `items[${i}].data が不正です`);
+    req(typeof m.revocable === "boolean", `items[${i}].revocable が真偽値ではありません`);
+    for (const k of ["expirationTime", "value"]) req(typeof m[k] === "string" && UINT.test(m[k] as string), `items[${i}].${k} が 10 進文字列ではありません`);
+    req(isObj(m.signature), `items[${i}].signature がありません`);
+    const s = m.signature as Record<string, unknown>;
+    req(s.v === 27 || s.v === 28 || s.v === 0 || s.v === 1, `items[${i}].signature.v が不正です`);
+    req(typeof s.r === "string" && HEX32.test(s.r), `items[${i}].signature.r が不正です`);
+    req(typeof s.s === "string" && HEX32.test(s.s), `items[${i}].signature.s が不正です`);
+    const key = `${(m.recipient as string).toLowerCase()}|${(m.data as string).toLowerCase()}|${s.r}|${s.s}`;
+    req(!seen.has(key), `items[${i}] が重複しています`);
+    seen.add(key);
+  });
+  if (p.chainId !== undefined) req(p.chainId === d.chainId, "chainId と domain.chainId が一致しません");
+  if (typeof p.proxy === "string") req(p.proxy.toLowerCase() === String(d.verifyingContract).toLowerCase(), "proxy と domain.verifyingContract が一致しません");
+  return input as DelegatedAttestBatchPayload;
+}
+
+export function batchDomain(p: DelegatedAttestBatchPayload): ProxyDomain {
+  return { name: p.domain.name, version: p.domain.version, chainId: p.domain.chainId, verifyingContract: p.domain.verifyingContract };
+}
+
+/** items[i] を、単発の Attest と同じ ProxyAttestMessage に戻す（署名の検証・ダイジェスト計算用）。 */
+export function batchItemMessage(p: DelegatedAttestBatchPayload, i: number): ProxyAttestMessage {
+  const it = p.items[i];
+  return {
+    attester: p.attester,
+    schema: p.schema,
+    recipient: it.recipient,
+    expirationTime: BigInt(it.expirationTime),
+    revocable: it.revocable,
+    refUID: it.refUID,
+    data: it.data,
+    value: BigInt(it.value),
+    deadline: BigInt(p.deadline),
+  };
+}
+
 export type AnyPayload =
   | { kind: "attest"; payload: DelegatedAttestPayload }
+  | { kind: "attest-batch"; payload: DelegatedAttestBatchPayload }
   | { kind: "revoke"; payload: DelegatedRevokePayload };
 
 /** type フィールドで発行 / 取り消しを判別して検証する（リレイヤーが使う）。 */
@@ -397,8 +519,9 @@ export function parseAnyPayload(input: unknown): AnyPayload {
   req(isObj(input), "オブジェクトではありません");
   const t = (input as Record<string, unknown>).type;
   if (t === PAYLOAD_TYPE) return { kind: "attest", payload: parsePayload(input) };
+  if (t === BATCH_PAYLOAD_TYPE) return { kind: "attest-batch", payload: parseBatchPayload(input) };
   if (t === REVOKE_PAYLOAD_TYPE) return { kind: "revoke", payload: parseRevokePayload(input) };
-  throw new Error(`ペイロード不正: 未対応の type です（"${PAYLOAD_TYPE}" か "${REVOKE_PAYLOAD_TYPE}"）`);
+  throw new Error(`ペイロード不正: 未対応の type です（"${PAYLOAD_TYPE}" / "${BATCH_PAYLOAD_TYPE}" / "${REVOKE_PAYLOAD_TYPE}"）`);
 }
 
 export const EXPECTED = {

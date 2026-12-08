@@ -9,9 +9,10 @@
     "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && vite build",
     "preview": "vite preview",
     "relay": "tsx scripts/relay.ts",
-    "test": "vitest run tests/encoding.test.ts tests/eip712.test.ts tests/payload-vector.test.ts tests/expiry.test.ts tests/revoke.test.ts tests/ui.test.ts tests/i18n.test.ts",
+    "test": "vitest run tests/encoding.test.ts tests/eip712.test.ts tests/payload-vector.test.ts tests/expiry.test.ts tests/revoke.test.ts tests/ui.test.ts tests/i18n.test.ts tests/bulk.test.ts",
     "test:live": "vitest run tests/live-read.test.ts",
     "test:fork": "tsx tests/fork-e2e.ts",
+    "test:fork-bulk": "tsx tests/fork-bulk-e2e.ts",
     "shot": "tsx scripts/screenshot.ts"
   },
   "engines": { "node": ">=20" },

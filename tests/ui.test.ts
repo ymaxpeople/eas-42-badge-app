@@ -19,7 +19,10 @@ import {
   renderStatusBadge,
   renderTxProgress,
   renderWalletStatus,
+  renderBulkFeedback,
+  renderBulkResult,
 } from "../src/ui";
+import { parseBulkInput } from "../src/bulk";
 
 // Node の navigator.languages は en になるため、このファイルの日本語アサーションは明示的に ja に固定する。
 beforeAll(() => setLang("ja", false));
@@ -265,5 +268,39 @@ describe("renderTxProgress", () => {
     expect(h).toContain(`role="status"`);
     expect(h).toContain(`data-state="active"`);
     expect(h).toContain(`<span class="sub">y</span>`);
+  });
+});
+
+describe("まとめて発行の画面部品", () => {
+  const A1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+  const A2 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+  it("検証エラーは行番号つきで、件数の data 属性が付く。HTML は必ずエスケープされる", () => {
+    const html = renderBulkFeedback(parseBulkInput(`${A1}\n${A1}\n<img src=x onerror=1>\n${A2}`), 18);
+    expect(html).toContain('data-bulk-total="4"');
+    expect(html).toContain('data-bulk-ok="2"');
+    expect(html).toContain('data-bulk-errors="2"');
+    expect(html).toContain('data-bulk-error-line="2"');
+    expect(html).toContain('data-bulk-error-line="3"');
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img");
+  });
+  it("上限超過は tooMany を示す", () => {
+    const many = Array.from({ length: 4 }, (_, i) => "0x" + (i + 1).toString(16).padStart(40, "0")).join("\n");
+    expect(renderBulkFeedback(parseBulkInput(many, 3), 3)).toContain('data-bulk-error="tooMany"');
+  });
+  it("結果表: 受取人ごとの UID・Blockscout リンク・CSV ボタン・未発行の行", () => {
+    const html = renderBulkResult({
+      txHash: ("0x" + "cd".repeat(32)) as `0x${string}`,
+      rows: [
+        { recipient: A1, uid, status: "issued" },
+        { recipient: A2, uid: null, status: "missing" },
+      ],
+    });
+    expect(html).toContain('data-bulk-issued="1"');
+    expect(html).toContain(uid);
+    expect(html).toContain("https://testnet-scan.infinitedrive.xyz/tx/0x" + "cd".repeat(32));
+    expect(html).toContain(`https://testnet-scan.infinitedrive.xyz/address/${A1}`);
+    expect(html).toContain("data-bulk-csv");
+    expect(html).toContain('data-row-status="missing"');
   });
 });

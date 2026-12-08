@@ -1,32 +1,53 @@
 /**
  * 署名済みペイロード（発行画面 / 閲覧画面の出力 JSON）を EIP712Proxy に送信するリレイヤー。
- *   - 発行ペイロード  → attestByDelegation
- *   - 取り消しペイロード → revokeByDelegation
+ *   - 発行ペイロード       → attestByDelegation
+ *   - まとめて発行ペイロード → multiAttestByDelegation（N 件を 1 トランザクション）
+ *   - 取り消しペイロード    → revokeByDelegation
  *
- *   RELAYER_KEY_FILE=/path/to/key RPC_URL=http://127.0.0.1:8545 npm run relay -- payload.json [--dry-run]
+ *   RELAYER_KEY_FILE=/path/to/key RPC_URL=http://127.0.0.1:8545 npm run relay -- payload.json [--dry-run] [--max-fee 0.05] [--out result.json]
  *
  * - 秘密鍵は RELAYER_KEY_FILE で指定したファイルから読む（コード・引数・ログには出さない）。
+ *   テストネット（ローカル以外）で未指定のときの既定は /home/box/secrets/eas-42-relayer.key（リレイヤー専用ウォレット）。
  * - ローカル（127.0.0.1 / localhost）以外の RPC へは CONFIRM_REAL_BROADCAST=USER_APPROVED がないと送信しない。
- * - 送信前にシミュレーションし、nonce とガス価格はその場で取得する。
- * - --dry-run: 検証とシミュレーションのみで送信しない。
+ * - chainId が 421018001 でない RPC・ペイロードは検証で拒否する。送信前にシミュレーションし、nonce とガス価格はその場で取得する。
+ * - --dry-run: 検証とシミュレーションのみで送信しない（鍵も読まない）。
+ * - --max-fee <TEST42>: 1 tx のガス代の上限（既定 0.05）。
+ * - --out <file>: 結果（tx・UID など）を JSON で保存する。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createPublicClient, http } from "viem";
 import { RPC_URLS, testnetChain } from "../src/chain";
 import { parseAnyPayload } from "../src/eip712";
-import { formatFee, isLocalRpc, submitAny, verifyAny } from "./relayCore";
+import { formatFee, isLocalRpc, loadKeyFromFile, MAX_FEE_TEST42, batchRequest, submitAny, submitBatchPayload, verifyAny } from "./relayCore";
+import { proxyAbi } from "../src/abi";
+import { EIP712_PROXY_ADDRESS } from "../src/chain";
+
+export const DEFAULT_TESTNET_RELAYER_KEY_FILE = "/home/box/secrets/eas-42-relayer.key";
+
+function optValue(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
 
 async function main() {
   const args = process.argv.slice(2).filter((a) => a !== "--");
   const dryRun = args.includes("--dry-run");
-  const file = args.find((a) => !a.startsWith("--"));
+  const maxFeeArg = optValue(args, "--max-fee");
+  const outFile = optValue(args, "--out");
+  const valueArgs = new Set([maxFeeArg, outFile].filter(Boolean) as string[]);
+  const file = args.find((a) => !a.startsWith("--") && !valueArgs.has(a));
   if (!file) {
-    console.error("使い方: RELAYER_KEY_FILE=<鍵ファイル> [RPC_URL=<rpc>] npm run relay -- <payload.json> [--dry-run]");
+    console.error("使い方: [RELAYER_KEY_FILE=<鍵ファイル>] [RPC_URL=<rpc>] npm run relay -- <payload.json> [--dry-run] [--max-fee <TEST42>] [--out <result.json>]");
+    process.exit(1);
+  }
+  const maxFee = maxFeeArg !== undefined ? Number(maxFeeArg) : MAX_FEE_TEST42;
+  if (!Number.isFinite(maxFee) || maxFee <= 0) {
+    console.error("--max-fee は正の数（TEST42）で指定してください。");
     process.exit(1);
   }
   const rpcUrl = process.env.RPC_URL ?? RPC_URLS[0];
   const parsed = parseAnyPayload(JSON.parse(readFileSync(file, "utf8")));
-  const client = createPublicClient({ chain: testnetChain, transport: http(rpcUrl) });
+  const client = createPublicClient({ chain: testnetChain, transport: http(rpcUrl, { timeout: 120_000 }) });
 
   console.log(`RPC: ${rpcUrl}${isLocalRpc(rpcUrl) ? " (local)" : " (REMOTE)"}`);
   // 送信ガードは最初に判定する（--dry-run 以外で、ローカル以外の RPC は明示承認が必要）
@@ -36,7 +57,7 @@ async function main() {
       process.exit(3);
     }
   }
-  console.log(`種別: ${parsed.kind === "attest" ? "発行（attestByDelegation）" : "取り消し（revokeByDelegation）"}`);
+  console.log(`種別: ${parsed.kind === "attest" ? "発行（attestByDelegation）" : parsed.kind === "attest-batch" ? `まとめて発行（multiAttestByDelegation, ${parsed.payload.items.length} 件）` : "取り消し（revokeByDelegation）"}`);
   const v = await verifyAny(parsed, client);
   console.log(`署名者（復元）: ${v.signer}`);
   if (parsed.kind === "attest") {
@@ -44,6 +65,11 @@ async function main() {
     console.log(`発行者（message.attester）: ${m.attester}`);
     console.log(`受取（message.recipient）: ${m.recipient}`);
     console.log(`expirationTime: ${m.expirationTime}  deadline: ${m.deadline}`);
+  } else if (parsed.kind === "attest-batch") {
+    const p = parsed.payload;
+    console.log(`発行者（attester）: ${p.attester}`);
+    console.log(`件数: ${p.items.length}（各件に署名 1 つ。すべて同じ attester の署名であることを検証済み）  deadline: ${p.deadline}`);
+    p.items.forEach((it, i) => console.log(`  [${i + 1}] ${it.recipient}  expirationTime=${it.expirationTime}`));
   } else {
     const m = parsed.payload.message;
     console.log(`取り消し者（message.revoker）: ${m.revoker}`);
@@ -51,6 +77,7 @@ async function main() {
     console.log(`deadline: ${m.deadline}`);
   }
   console.log(`domainSeparator local=${v.digestDomainSeparator} onchain=${v.onchainDomainSeparator}`);
+  for (const w of v.warnings) console.warn(`警告: ${w}`);
   if (v.errors.length) {
     console.error("検証エラー:\n- " + v.errors.join("\n- "));
     process.exit(2);
@@ -58,15 +85,47 @@ async function main() {
   console.log("検証 OK");
 
   if (dryRun) {
+    // シミュレーションのみ（鍵は読まない）。まとめて発行はガス見積もりも表示する。
+    if (parsed.kind === "attest-batch") {
+      const simAccount = "0x000000000000000000000000000000000000dEaD" as const; // 見積もり用の仮アドレス（鍵は読まない）
+      try {
+        const gas = await client.estimateContractGas({
+          account: simAccount,
+          address: EIP712_PROXY_ADDRESS,
+          abi: proxyAbi,
+          functionName: "multiAttestByDelegation",
+          args: [[batchRequest(parsed.payload)]],
+        });
+        const price = await client.getGasPrice();
+        console.log(`シミュレーション OK: 見積もりガス ${gas}（約 ${formatFee(gas * price)}、ガス価格 ${price} wei）`);
+      } catch (e) {
+        console.error(`シミュレーション失敗: ${(e as Error).message.split("\n")[0]}`);
+        process.exit(2);
+      }
+    }
     console.log("--dry-run: 送信しません。");
     return;
   }
-  const keyFile = process.env.RELAYER_KEY_FILE;
+  const keyFile = process.env.RELAYER_KEY_FILE ?? (!isLocalRpc(rpcUrl) && existsSync(DEFAULT_TESTNET_RELAYER_KEY_FILE) ? DEFAULT_TESTNET_RELAYER_KEY_FILE : undefined);
   if (!keyFile) {
     console.error("RELAYER_KEY_FILE（リレイヤーの秘密鍵ファイルのパス）を指定してください。");
     process.exit(1);
   }
-  const r = await submitAny(parsed, { rpcUrl, keyFile });
+  console.log(`リレイヤー鍵ファイル: ${keyFile}（アドレス ${loadKeyFromFile(keyFile).address}）`);
+
+  if (parsed.kind === "attest-batch") {
+    const r = await submitBatchPayload(parsed.payload, { rpcUrl, keyFile, maxFee });
+    console.log("--- 送信結果 ---");
+    console.log(`tx: ${r.txHash}`);
+    console.log(`発行者（proxy.getAttester）: ${r.attester}`);
+    console.log(`リレイヤー（tx 送信者）: ${r.relayer}`);
+    r.items.forEach((it, i) => console.log(`  [${i + 1}] ${it.recipient}  UID ${it.uid}  発行者 ${it.issuer}`));
+    console.log(`block: ${r.blockNumber}`);
+    console.log(`gas: ${r.gasUsed} / gasPrice ${r.effectiveGasPrice} wei / ガス代 ${formatFee(r.feeWei)}（1 件あたり約 ${r.gasUsed / BigInt(r.items.length)} gas）`);
+    if (outFile) writeFileSync(outFile, JSON.stringify(r, (_k, x) => (typeof x === "bigint" ? x.toString() : x), 2));
+    return;
+  }
+  const r = await submitAny(parsed, { rpcUrl, keyFile, maxFee });
   console.log("--- 送信結果 ---");
   console.log(`tx: ${r.txHash}`);
   console.log(`attestation UID: ${r.uid}`);
@@ -75,9 +134,10 @@ async function main() {
   console.log(`リレイヤー（tx 送信者）: ${r.relayer}`);
   console.log(`block: ${r.blockNumber}`);
   console.log(`gas: ${r.gasUsed} / gasPrice ${r.effectiveGasPrice} wei / ガス代 ${formatFee(r.feeWei)}`);
+  if (outFile) writeFileSync(outFile, JSON.stringify(r, (_k, x) => (typeof x === "bigint" ? x.toString() : x), 2));
 }
 
 main().catch((e) => {
-  console.error(`エラー: ${(e as Error).message}`);
+  console.error("エラー:", (e as Error).message);
   process.exit(1);
 });

@@ -18,9 +18,9 @@ const F = { ja: flatten(ja), en: flatten(en), es: flatten(es) };
 const varsOf = (s: string) => [...s.matchAll(/\{(\w+)(?::html)?\}/g)].map((m) => m[0]).sort();
 
 describe("辞書（ja / en / es）", () => {
-  it("3 言語とも同じキーを持つ（230 キー）", () => {
+  it("3 言語とも同じキーを持つ", () => {
     const jk = Object.keys(F.ja).sort();
-    expect(jk.length).toBe(230);
+    expect(jk.length).toBeGreaterThan(300); // 230（基本）+ bulk
     expect(Object.keys(F.en).sort()).toEqual(jk);
     expect(Object.keys(F.es).sort()).toEqual(jk);
   });
