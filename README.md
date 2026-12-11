@@ -4,10 +4,12 @@ Infinite Drive（42 Chain）**テストネット**（EVM chainId `421018001`）�
 [EAS（Ethereum Attestation Service）](https://github.com/ethereum-attestation-service/eas-contracts)
 で、イベント参加バッジ（アテステーション）を **発行** し、アドレスごとに **閲覧**、発行者が **取り消し**（有効期限つき発行にも対応）する Vite + TypeScript + viem の小さな Web アプリです。
 
-- ローカルで動かす用途のみ。**GitHub への公開・デプロイはしていません**。メインネットには接続しません。
+- **テストネット専用**です。メインネットには接続しません。
+- ライセンスは [MIT](LICENSE) です。変更の提案・レビューのしかたは [CONTRIBUTING.md](CONTRIBUTING.md) を見てください。
+- Pull Request と `master` への push では、GitHub Actions が `npm ci` → `npm test` → `npm run build` を実行します。
 - 秘密鍵・シークレットはリポジトリに含みません（`.gitignore` 済み）。
 
-## 接続先（出典: `/workspace/eas-42/deploy-out/testnet/addresses.json`、eas-contracts `e6e9702`, Semver 1.4.0）
+## 接続先（出典: テストネットへの EAS デプロイ結果 `addresses.json`、eas-contracts `e6e9702`, Semver 1.4.0）
 
 | 項目 | 値 |
 |---|---|
@@ -23,7 +25,8 @@ Infinite Drive（42 Chain）**テストネット**（EVM chainId `421018001`）�
 ## 起動方法
 
 ```bash
-cd /workspace/eas-42-badge-app
+git clone https://github.com/ymaxpeople/eas-42-badge-app.git
+cd eas-42-badge-app
 npm install          # 初回のみ
 npm run dev          # 開発サーバー → http://127.0.0.1:5180/
 # もしくは
@@ -33,7 +36,7 @@ npm run build && npm run preview   # → http://127.0.0.1:4180/
 ブラウザに MetaMask など EIP-1193 対応ウォレットが必要です（アプリが「テストネットを追加／切替」を自動で要求します）。
 TEST42 は公式ドキュメント外のコミュニティ Faucet（https://testnet-faucet.xenia88.xyz/）などで入手できます。
 
-## 画面（UI は `/workspace/eas-42-badge-app-design/ui-proposal.md` の確定仕様に沿っています）
+## 画面（UI は UI デザイン提案書 `ui-proposal.md` の確定仕様に沿っています）
 
 ヘッダー右にウォレット状態（未検出 / 未接続 / 接続中 / ネットワーク違い / 接続済み）、画面上部に青い「テストネット（練習用）」帯、
 最下部に折りたたみの「技術情報」（ネットワーク・コントラクト・スキーマ・取得元）があります。
@@ -69,7 +72,7 @@ TEST42 は公式ドキュメント外のコミュニティ Faucet（https://test
   そのため「署名のみ」方式では **N 人 → 運営者の署名は N 回**（順番に署名・進捗表示・中断しても署名済みは保持して再開可）。ガス代は不要で、リレイヤーが 1 トランザクションで送ります。
   ウォレットで直接発行する方式（`EAS.multiAttest`）なら**送信確認 1 回**（ガス代は発行者負担）。「1 回署名で N 人分」は、コントラクトを変えない限りできません。
 - **1 回の上限**: ブロックガス上限 10,000,000 に対して、内容の長さで **5〜18 件**（短い内容で 18、説明 300 文字で 12、最大長で 5。絶対上限 20）。実測と式は `docs/BULK.md`。超えるときは複数バッチに分けます。
-- リレイヤー: `npm run relay -- batch-payload.json [--dry-run] [--max-fee N] [--out result.json]`（従来のガードそのまま。既定のリレイヤー鍵は `/home/box/secrets/eas-42-relayer.key`）。
+- リレイヤー: `npm run relay -- batch-payload.json [--dry-run] [--max-fee N] [--out result.json]`（従来のガードそのまま。鍵は `RELAYER_KEY_FILE` で自分の鍵ファイルを指定します）。
 - 発行後: 受取人ごとの UID 一覧（Blockscout リンク）と **CSV ダウンロード**。署名のみ方式では、リレイヤーの tx ハッシュを貼ると画面がチェーンから UID を読んで検証します。
 - 取り消しはバッジごと（まとめて取り消しは未実装）。
 
@@ -96,7 +99,7 @@ TEST42 は公式ドキュメント外のコミュニティ Faucet（https://test
 
 ## 表示言語（日本語 / English / Español）
 
-ヘッダーの言語スイッチャー（ラジオ。「日本語 / English / Español」）で切り替えます。設計は `/workspace/eas-42-badge-app-design/ui-proposal.md` §12。
+ヘッダーの言語スイッチャー（ラジオ。「日本語 / English / Español」）で切り替えます。設計は UI デザイン提案書 `ui-proposal.md` §12。
 
 - **辞書**: `src/locales/ja.ts`（基準）、`en.ts`、`es.ts`（各 303 キー。型 `Messages` で欠落をコンパイル時に検出）。ランタイムは `src/i18n.ts`（`t()` / `tp()`＝複数形 / `fmtTime()` / `setLang()`）。`{name}` は自動エスケープ、`{name:html}` は組み立て済みの安全な HTML。
 - **初期言語**: `localStorage`（`eas42.lang`）→ ブラウザの言語（`navigator.languages`）→ 日本語。
@@ -105,16 +108,16 @@ TEST42 は公式ドキュメント外のコミュニティ Faucet（https://test
 - **エラーは `AppError` のコードで分類**（`src/errors.ts`。`wallet-rejected` / `insufficient-funds` / `already-revoked` / `not-issuer` / `wrong-network` / `schema-mismatch` / `tx-failed` / `network` / `not-connected` / `wallet-not-found` / `accounts-rejected` / `switch-failed` / `unknown`）。メッセージ文字列の正規表現には依存しません（ウォレットの 4001 と viem の英語メッセージのみ補助的に分類）。
 - **オンチェーンの値は翻訳しません**: イベント名・カテゴリ・説明、アドレス、UID、Tx、署名データ（JSON）。
 - **日時は常に JST**: `Intl.DateTimeFormat#formatToParts` で組み立て、末尾に ` JST` を付けます（Intl の短いタイムゾーン名は en/es で `GMT+9` になるため使いません）。例: ja `2026/12/08 12:36 JST` / en `Dec 8, 2026, 12:36 JST` / es `8 dic 2026, 12:36 JST`。
-- **スペイン語は機械翻訳の下書きです。公開前にスペイン語ネイティブ（できれば暗号資産・ブロックチェーン用語に慣れた人）の校正が必要です**（`es.ts` の冒頭コメントと `glossary.md` に方針があります。「billetera」と「cartera」の選択など）。英語も、公開前にネイティブの確認を推奨します。
+- **スペイン語は機械翻訳の下書きです。公開前にスペイン語ネイティブ（できれば暗号資産・ブロックチェーン用語に慣れた人）の校正が必要です**（`es.ts` の冒頭コメントに方針があります。「billetera」と「cartera」の選択など）。英語も、公開前にネイティブの確認を推奨します。
 - テスト: `tests/i18n.test.ts`（全言語で同じキー・変数名、日本語の混入なし、言語判定の優先順位、保存は明示操作のみ、`fmtTime` が全言語で `JST` 終わり、複数形、オンチェーン値の不変）。
 - 実ブラウザでの確認: `npx tsx scripts/shot-i18n.ts`（フォーク専用。切り替えで検証エラー・署名完了パネル・一覧・ダイアログが新しい言語になること、横スクロールなしを 31 項目アサート＋ ja/en/es × 画面 × 幅のスクリーンショット）。既存の E2E は `localStorage` で日本語に固定（`UI_LANG=en|es` で変更可）。
 
 ## 署名済みペイロード（発行・取り消し）を送信するリレイヤー（Node スクリプト）
 
 ```bash
-# 鍵ファイル: 32 バイトの秘密鍵(16進)だけを書いたテキストファイル。リポジトリの外に置くこと（例: /home/box/secrets/relayer.key, chmod 600）
-RELAYER_KEY_FILE=/home/box/secrets/relayer.key npm run relay -- payload.json --dry-run   # 検証のみ（送信しない）
-RELAYER_KEY_FILE=/home/box/secrets/relayer.key CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- payload.json
+# 鍵ファイル: 32 バイトの秘密鍵(16進)だけを書いたテキストファイル。リポジトリの外に置くこと（例: `$HOME/keys/relayer.key`, chmod 600）
+RELAYER_KEY_FILE=$HOME/keys/relayer.key npm run relay -- payload.json --dry-run   # 検証のみ（送信しない）
+RELAYER_KEY_FILE=$HOME/keys/relayer.key CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- payload.json
 ```
 
 - 鍵は **環境変数 `RELAYER_KEY_FILE` が指すファイル**から読みます（コード・引数・ログには出しません。`*.key` / `secrets/` / `payload*.json` は `.gitignore` 済み）。
@@ -125,14 +128,14 @@ RELAYER_KEY_FILE=/home/box/secrets/relayer.key CONFIRM_REAL_BROADCAST=USER_APPRO
 - **ローカル（127.0.0.1 / localhost）以外の RPC へは、`CONFIRM_REAL_BROADCAST=USER_APPROVED` がないと送信しません。** このガードは検証より**先に**評価され（承認なしなら RPC を叩く前に終了コード 3）、
   既定の RPC はテストネットなので、実テストネットに送るには必ずユーザーの承認が必要です。
 - 送信は 毎回 `eth_call` でシミュレーション → ガス価格をその場で取得 → nonce を pending から取得 → ガス見積もり +20% → legacy tx。1 tx あたりの上限は 0.05 TEST42。
-- **まとめて発行ペイロード**（`type: eas-42-eip712proxy-delegated-attest-batch`）も同じコマンドで送れます（`multiAttestByDelegation`、N 件を 1 tx）。`--dry-run`（検証 + ガス見積もり、鍵は読まない）、`--max-fee <TEST42>`、`--out <file>`（結果 JSON）。テストネットで `RELAYER_KEY_FILE` 未指定なら既定は `/home/box/secrets/eas-42-relayer.key`（アドレスのみ表示）。詳細は [`docs/BULK.md`](docs/BULK.md)。
+- **まとめて発行ペイロード**（`type: eas-42-eip712proxy-delegated-attest-batch`）も同じコマンドで送れます（`multiAttestByDelegation`、N 件を 1 tx）。`--dry-run`（検証 + ガス見積もり、鍵は読まない）、`--max-fee <TEST42>`、`--out <file>`（結果 JSON）。テストネットで `RELAYER_KEY_FILE` 未指定のときは、開発環境の既定パスにある鍵ファイルがあればそれを使いますが、ほかの環境には存在しないため、**`RELAYER_KEY_FILE` で自分の鍵ファイルを指定してください**（表示されるのはリレイヤーのアドレスのみ）。詳細は [`docs/BULK.md`](docs/BULK.md)。
 - 出力: tx ハッシュ、UID、発行者／取り消し者、リレイヤーのアドレス、ガス代。
 - `RPC_URL` で RPC を変更できます（例: anvil フォーク `http://127.0.0.1:8545`）。
 
 ## テスト
 
 ```bash
-npm test             # 単体テスト 120 件（エンコード / EIP-712 / 署名ベクトル / 有効期限 / 取り消し / UI 部品・エラー分類 / 多言語辞書・言語判定・日時 / まとめて発行の検証・上限・CSV・ペイロード）。ネットワーク不要
+npm test             # 単体テスト 125 件（エンコード / EIP-712 / 署名ベクトル / 有効期限 / 取り消し / UI 部品・エラー分類 / 多言語辞書・言語判定・日時 / まとめて発行の検証・上限・CSV・ペイロード）。ネットワーク不要
 npm run test:live    # 実テストネットへの読み取り専用テスト（送信なし）
 npm run test:fork    # anvil フォーク E2E: 直接・署名のみ発行、有効期限、直接・署名のみ取り消し、各種拒否ケース、リレイヤーのガード（実チェーンには送らない）
 npm run test:fork-bulk  # まとめて発行の anvil フォーク E2E（ブロックガス上限 10M。署名 N 個 → リレイヤー、異常系、上限の実測、直接 multiAttest）
@@ -181,6 +184,7 @@ scripts/relay.ts   リレイヤー CLI（relayCore.ts に検証・送信ロジ�
 scripts/e2e-bulk-ui.ts / measure-batch-gas.ts   まとめて発行の UI E2E・ガス実測（フォーク専用）
 scripts/e2e-ui.ts / walletBridge.ts / shot-states.ts / shot-i18n.ts   UI E2E・モックウォレット橋渡し・状態別／多言語スクリーンショット
 tests/             単体 / 実テストネット読み取り / anvil フォーク E2E
+tests/fixtures/    単体テストが照合に使うソース・型付きデータ（開発環境のローカルパスに依存しないように同梱）
 ```
 
 ## 制限・注意

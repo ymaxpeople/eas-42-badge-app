@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { decodeAbiParameters } from "viem";
 import {
   assertExpectedBadgeSchema,
@@ -11,7 +12,7 @@ import {
 } from "../src/schema";
 import { BADGE_SCHEMA_STRING, BADGE_SCHEMA_UID } from "../src/chain";
 
-const SRC = "/workspace/eas-42/repo/contracts";
+const SRC = fileURLToPath(new URL("./fixtures/eas-contracts", import.meta.url));
 
 describe("バッジデータの符号化（abi.encode(string,string,string)）", () => {
   it("テストネット既存アテステーション 0x6ad1fee4… のデータを再現する", () => {
@@ -57,7 +58,7 @@ describe("バッジデータの符号化（abi.encode(string,string,string)）",
 
 describe("スキーマ文字列", () => {
   it("デプロイスクリプトの SCHEMA 定数と一致する", () => {
-    const src = readFileSync("/workspace/eas-42/deploy/script/Deploy.s.sol", "utf8");
+    const src = readFileSync(fileURLToPath(new URL("./fixtures/deploy/Deploy.s.sol", import.meta.url)), "utf8");
     const m = src.match(/SCHEMA\s*=\s*"([^"]+)"/);
     expect(m?.[1]).toBe(BADGE_SCHEMA_STRING);
   });

@@ -1,0 +1,31 @@
+{
+  "types": {
+    "EIP712Domain": [
+      {"name":"name","type":"string"},
+      {"name":"version","type":"string"},
+      {"name":"chainId","type":"uint256"},
+      {"name":"verifyingContract","type":"address"}
+    ],
+    "Revoke": [
+      {"name":"revoker","type":"address"},
+      {"name":"schema","type":"bytes32"},
+      {"name":"uid","type":"bytes32"},
+      {"name":"value","type":"uint256"},
+      {"name":"deadline","type":"uint64"}
+    ]
+  },
+  "primaryType": "Revoke",
+  "domain": {
+    "name": "EIP712Proxy",
+    "version": "1.4.0",
+    "chainId": 421018001,
+    "verifyingContract": "0x691925696765C41057D7f64e2b165B6109f79D8E"
+  },
+  "message": {
+    "revoker": "0x598d7dF0dD3aDe8c045376755B4CDbC6Ec10B9Db",
+    "schema": "0x6fcfbd6e5d89582d2b56649925660fa75009b904b5876782711295ad48947610",
+    "uid": "0x99c860113d4fb690d326f5e3c905041a02e6e8eaaa7ea0a7681b4e7529dc4112",
+    "value": 0,
+    "deadline": 1797296676
+  }
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { hashDomain, hashTypedData, type Hex } from "viem";
 import { anvilAccount } from "./anvilAccounts";
 import {
@@ -21,7 +22,7 @@ import {
   ZERO_BYTES32,
 } from "../src/eip712";
 
-const PROXY_SRC = "/workspace/eas-42/repo/contracts/eip712/proxy/EIP712Proxy.sol";
+const PROXY_SRC = fileURLToPath(new URL("./fixtures/eas-contracts/EIP712Proxy.sol", import.meta.url));
 const DOMAIN: ProxyDomain = {
   name: "EIP712Proxy",
   version: "1.4.0",
@@ -56,8 +57,8 @@ describe("Revoke の EIP-712 定義（ソースとの照合）", () => {
     ]);
   });
 
-  it("実テストネットで使われた型付きデータ（/workspace/eas-42/delegated/revoke-typed-data.json）と digest が一致", () => {
-    const path = "/workspace/eas-42/delegated/revoke-typed-data.json";
+  it("実テストネットで使われた型付きデータ（tests/fixtures/delegated/revoke-typed-data.json）と digest が一致", () => {
+    const path = fileURLToPath(new URL("./fixtures/delegated/revoke-typed-data.json", import.meta.url));
     if (!existsSync(path)) return; // 別の環境ではスキップ
     const sample = JSON.parse(readFileSync(path, "utf8"));
     const msg: ProxyRevokeMessage = {

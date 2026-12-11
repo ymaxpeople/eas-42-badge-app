@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { hashDomain, hashTypedData, keccak256, toBytes, type Hex } from "viem";
 import { anvilAccount } from "./anvilAccounts";
 import {
@@ -17,8 +18,8 @@ import {
   type ProxyDomain,
 } from "../src/eip712";
 
-const PROXY_SRC = "/workspace/eas-42/repo/contracts/eip712/proxy/EIP712Proxy.sol";
-const OZ_EIP712_SRC = "/workspace/eas-42/repo/node_modules/@openzeppelin/contracts/utils/cryptography/EIP712.sol";
+const PROXY_SRC = fileURLToPath(new URL("./fixtures/eas-contracts/EIP712Proxy.sol", import.meta.url));
+const OZ_EIP712_SRC = fileURLToPath(new URL("./fixtures/openzeppelin/EIP712.sol", import.meta.url));
 
 const DOMAIN: ProxyDomain = {
   name: "EIP712Proxy",
@@ -65,8 +66,8 @@ describe("EIP712Proxy の EIP-712 定義（ソースとの照合）", () => {
   });
 });
 
-describe("テストネットで実際に使われた型付きデータ（/workspace/eas-42/delegated）との照合", () => {
-  const sample = JSON.parse(readFileSync("/workspace/eas-42/delegated/attest-typed-data.json", "utf8"));
+describe("テストネットで実際に使われた型付きデータ（tests/fixtures/delegated）との照合", () => {
+  const sample = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/delegated/attest-typed-data.json", import.meta.url)), "utf8"));
 
   it("型定義・ドメインが同じ", () => {
     const typed = proxyAttestTypedData(DOMAIN, payloadFromSample(sample.message));
