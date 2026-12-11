@@ -38,7 +38,7 @@ eas-42-badge-app への変更・改変・レビューの提案を歓迎します
 
 ## 自動テスト（CI）
 
-Pull Request では、GitHub Actions で `npm ci`、`npm test`、`npm run build` を自動実行する設定を追加する予定です。それまでは、Pull Request を出す前に手元でこの 3 つを実行してください。
+Pull Request と `master` への push では、GitHub Actions が `npm ci`、`npm test`、`npm run build` を自動で実行します。失敗した場合はログを確認して修正してください。
 
 ## 任意のテスト（追加ツールが必要）
 

@@ -6,6 +6,7 @@ Infinite Drive（42 Chain）**テストネット**（EVM chainId `421018001`）�
 
 - **テストネット専用**です。メインネットには接続しません。
 - ライセンスは [MIT](LICENSE) です。変更の提案・レビューのしかたは [CONTRIBUTING.md](CONTRIBUTING.md) を見てください。
+- Pull Request と `master` への push では、GitHub Actions が `npm ci` → `npm test` → `npm run build` を実行します。
 - 秘密鍵・シークレットはリポジトリに含みません（`.gitignore` 済み）。
 
 ## 接続先（出典: テストネットへの EAS デプロイ結果 `addresses.json`、eas-contracts `e6e9702`, Semver 1.4.0）
