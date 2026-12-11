@@ -34,6 +34,8 @@ import { buildResultsCsv, CSV_BOM, extractAttestedUids, maxBatchFor, parseBulkIn
 import { MIN_EXPIRY_MARGIN_SEC, expiryInputFromPreset, parseExpiration, type ExpiryErrorCode, type ExpiryPreset } from "./expiry";
 import { AppError } from "./errors";
 import { applyDocumentLang, fmtTime, onLangChange, renderLangSwitcher, setLang, t, tp, type Lang } from "./i18n";
+import { applyTheme, renderThemeSwitch, type Theme } from "./theme";
+import { previewExpiry, renderBadgePreview, type PreviewModel } from "./preview";
 import { readProxyDomain } from "./proxyDomain";
 import { loadBadges, makePublicClient, type Badge } from "./badges";
 import {
@@ -254,15 +256,15 @@ function render(focusId?: string) {
     <div class="app">
       <header class="top">
         <div class="brand">
-          <img class="mark" src="./favicon.svg" alt="" />
+          <span class="mark" aria-hidden="true">42</span>
           <div>
             <h1>${esc(t("header.title"))}</h1>
             <p class="sub">${esc(t("header.sub"))}</p>
           </div>
         </div>
         <div class="header-actions">
-          ${renderLangSwitcher()}
           <div class="wallet-box" id="wallet">${renderWallet()}</div>
+          ${renderThemeSwitch()}
         </div>
       </header>
       <div id="banners">${renderBanners()}</div>
@@ -272,7 +274,7 @@ function render(focusId?: string) {
       </nav>
       <main id="main" role="tabpanel" aria-labelledby="tab-${state.tab}">${state.tab === "issue" ? renderIssue() : renderView()}</main>
       ${renderTech()}
-      <footer class="footer">${esc(t("footer.localOnly"))}</footer>
+      <footer class="footer">${renderLangSwitcher()}<p>${esc(t("footer.localOnly"))}</p></footer>
     </div>`;
   if (state.tab === "issue") syncBulkLock(); // syncIssue() も内部で呼ぶ
   else syncView();
@@ -295,6 +297,7 @@ function renderChrome() {
   if (w) w.innerHTML = renderWallet();
   const b = $("banners");
   if (b) b.innerHTML = renderBanners();
+  updatePreview(); // 発行者（接続中のアカウント）
 }
 
 // ================================================================ 発行
@@ -378,6 +381,7 @@ function renderIssue(): string {
     : issueForm;
   const input = (id: string, extra: string, value: string) => `<input id="${id}" type="text" ${extra}${lockAttr()} value="${esc(value)}" />`;
   return `
+    ${renderBadgePreview(previewModel())}
     <section class="card" aria-labelledby="h-issue">
       <h2 class="step-h" id="h-issue"><span class="num" aria-hidden="true">1</span>${esc(t("issue.step1"))}</h2>
       <div id="bulk-lock-slot">${renderBulkLockNotice()}</div>
@@ -397,13 +401,45 @@ function renderIssue(): string {
       ${state.rcpt === "bulk" ? `<div id="bulk-mode-notice">${renderBulkModeNotice()}</div>` : ""}
       ${state.mode === "B" ? renderDeadlineSelect({ id: "sel-deadline", days: state.deadlineDays }) : ""}
 
-      <h2 class="step-h"><span class="num" aria-hidden="true">3</span>${esc(t("issue.step3"))}</h2>
       <div class="actions sticky">
         <button class="btn primary" type="button" id="${state.mode === "A" ? "btn-attest" : "btn-sign"}" data-run-issue></button>
         <span class="hint" id="why"></span>
       </div>
       <div id="issue-result" aria-live="polite">${renderIssueOut(state.issue.out)}</div>
     </section>`;
+}
+
+// ================================================================ バッジプレビュー（デザイン仕様書）
+
+/** プレビューに出す有効期限（秒）。0 = 期限なし、null = 未確定・入力エラー。 */
+function previewExpirySec(preset: ExpiryPreset, custom: string): bigint | null {
+  if (preset === "none") return 0n;
+  if (preset === "custom" && custom.trim() === "") return null;
+  const r = parseExpiration(expiryInputFromPreset(preset, custom), nowSec());
+  return r.ok ? r.expirationTime : null;
+}
+
+/** 今の入力（中断ロック中は署名セッションの内容）から、プレビューのモデルを作る。 */
+function previewModel(): PreviewModel {
+  const sess = bulkLocked() ? state.bulk.session! : null;
+  const f = sess ? { ...issueForm, ...sess.badge } : issueForm;
+  return {
+    eventName: f.eventName.trim(),
+    category: f.category.trim(),
+    description: f.description.trim(),
+    recipient: issueForm.recipient.trim(),
+    recipientCount: state.rcpt === "bulk" ? (sess ? sess.recipients.length : bulkParse().valid.length) : null,
+    expiration: sess ? previewExpiry(sess.expirationTime) : previewExpiry(previewExpirySec(state.issue.preset, state.issue.custom)),
+    issuer: state.account,
+  };
+}
+
+/** プレビューだけを描き直す（入力欄のフォーカスはそのまま）。 */
+function updatePreview() {
+  const el = document.querySelector("[data-preview]");
+  if (!el) return;
+  readIssueForm();
+  el.outerHTML = renderBadgePreview(previewModel());
 }
 
 function issueAction(): { label: string; disabled: boolean; reason: string; busy: boolean } {
@@ -865,6 +901,7 @@ function updateBulkPanel() {
   announceBulkSummary();
   const n = $("bulk-mode-notice");
   if (n) n.innerHTML = renderBulkModeNotice();
+  updatePreview(); // 人数
   syncIssue();
 }
 
@@ -1615,6 +1652,12 @@ document.addEventListener("change", (ev) => {
     setLang(el.value as Lang, true);
     return;
   }
+  if (el.name === "theme") {
+    // 表示テーマ。<html data-theme> の差し替えだけで、再描画はしない。
+    const next: Theme = el.value === "dark" ? "dark" : "light";
+    applyTheme(next);
+    return;
+  }
   if (el.name === "rcpt") {
     readIssueForm();
     state.rcpt = el.value === "bulk" ? "bulk" : "single";
@@ -1676,6 +1719,7 @@ document.addEventListener("input", (ev) => {
     updateExpMsg();
   }
   if (el.id === "v-address") state.view.address = el.value;
+  if (el.id === "f-event" || el.id === "f-category" || el.id === "f-desc" || el.id === "f-recipient" || el.id === "f-exp") updatePreview();
 });
 
 // 検証は blur 時と実行時（入力中に赤くしない）
