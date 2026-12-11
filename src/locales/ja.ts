@@ -24,7 +24,7 @@ export const ja = {
 
   header: {
     title: "42 バッジ",
-    sub: "イベント参加などの実績を、ブロックチェーンに記録して確認できます",
+    sub: "実績をブロックチェーンに記録",
   },
 
   tabs: {
@@ -72,7 +72,6 @@ export const ja = {
   issue: {
     step1: "バッジの内容",
     step2: "発行の方法",
-    step3: "実行",
     eventLabel: "イベント名",
     eventHint: "バッジの名前として表示されます",
     eventPlaceholder: "例: Cardano Meetup Tokyo 2026",
@@ -363,8 +362,28 @@ export const ja = {
     gasTotal: "合計ガス",
   },
 
+  theme: {
+    label: "表示テーマ",
+    light: "明るい",
+    dark: "暗い",
+  },
+
+  preview: {
+    aria: "バッジのプレビュー",
+    kicker: "BADGE PREVIEW",
+    recipient: "受け取る人",
+    expiration: "有効期限",
+    issuer: "発行者",
+    eventEmpty: "イベント名",
+    categoryEmpty: "カテゴリ",
+    descEmpty: "説明（任意）",
+    recipients: "{n} 人",
+    noExpiry: "期限なし",
+    notConnected: "未接続",
+  },
+
   footer: {
-    localOnly: "ローカル専用ツール。メインネットには接続しません。",
+    localOnly: "ローカル専用ツール ・ メインネットには接続しません",
   },
 
   error: {

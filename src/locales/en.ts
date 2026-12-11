@@ -19,7 +19,7 @@ export const en = {
 
   header: {
     title: "42 Badge",
-    sub: "Record achievements such as event attendance on the blockchain and check them anytime",
+    sub: "Record achievements on the blockchain",
   },
 
   tabs: {
@@ -67,7 +67,6 @@ export const en = {
   issue: {
     step1: "Badge details",
     step2: "How to issue",
-    step3: "Issue",
     eventLabel: "Event name",
     eventHint: "Shown as the name of the badge",
     eventPlaceholder: "e.g. Cardano Meetup Tokyo 2026",
@@ -358,8 +357,28 @@ export const en = {
     gasTotal: "Total gas",
   },
 
+  theme: {
+    label: "Theme",
+    light: "Light",
+    dark: "Dark",
+  },
+
+  preview: {
+    aria: "Badge preview",
+    kicker: "BADGE PREVIEW",
+    recipient: "Recipient",
+    expiration: "Expires",
+    issuer: "Issuer",
+    eventEmpty: "Event name",
+    categoryEmpty: "Category",
+    descEmpty: "Description (optional)",
+    recipients: "{n} people",
+    noExpiry: "None",
+    notConnected: "Not connected",
+  },
+
   footer: {
-    localOnly: "Local-only tool. It does not connect to mainnet.",
+    localOnly: "Local-only tool · Does not connect to mainnet",
   },
 
   error: {

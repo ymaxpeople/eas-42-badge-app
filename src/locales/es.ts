@@ -23,7 +23,7 @@ export const es = {
 
   header: {
     title: "42 Insignia",
-    sub: "Registre en la cadena de bloques logros como la asistencia a eventos y consúltelos cuando quiera",
+    sub: "Registre sus logros en la cadena de bloques",
   },
 
   tabs: {
@@ -71,7 +71,6 @@ export const es = {
   issue: {
     step1: "Datos de la insignia",
     step2: "Cómo emitir",
-    step3: "Emitir",
     eventLabel: "Nombre del evento",
     eventHint: "Se muestra como el nombre de la insignia",
     eventPlaceholder: "Ej.: Cardano Meetup Tokyo 2026",
@@ -362,8 +361,28 @@ export const es = {
     gasTotal: "Gas total",
   },
 
+  theme: {
+    label: "Tema",
+    light: "Claro",
+    dark: "Oscuro",
+  },
+
+  preview: {
+    aria: "Vista previa de la insignia",
+    kicker: "BADGE PREVIEW",
+    recipient: "Destinatario",
+    expiration: "Caduca",
+    issuer: "Emisor",
+    eventEmpty: "Nombre del evento",
+    categoryEmpty: "Categoría",
+    descEmpty: "Descripción (opcional)",
+    recipients: "{n} personas",
+    noExpiry: "Sin caducidad",
+    notConnected: "Sin conectar",
+  },
+
   footer: {
-    localOnly: "Herramienta solo local. No se conecta a la red principal.",
+    localOnly: "Herramienta solo local · No se conecta a la red principal",
   },
 
   error: {
