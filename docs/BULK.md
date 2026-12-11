@@ -89,8 +89,8 @@ anvil フォーク（`--gas-limit 10000000`、実チェーンと同じ状態・�
 ```bash
 # 検証 + ガス見積もりのみ（送信しない。鍵も読まない）
 npm run relay -- batch-payload.json --dry-run
-# 送信。テストネットの既定の鍵は /home/box/secrets/eas-42-relayer.key（RELAYER_KEY_FILE で変更可）。ローカル以外の RPC は承認が必要
-CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- batch-payload.json --out batch-result.json
+# 送信。鍵は RELAYER_KEY_FILE で自分の鍵ファイル（リポジトリの外に置く）を指定する。ローカル以外の RPC は承認が必要
+RELAYER_KEY_FILE=$HOME/keys/relayer.key CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- batch-payload.json --out batch-result.json
 # ガス代の上限（既定 0.05 TEST42 / tx）を変える場合
 CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- batch-payload.json --max-fee 0.08
 ```
@@ -127,7 +127,7 @@ CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- batch-payload.json --max-f
 - 署名のうち一部しか使われなかった場合（リレイヤーが一部だけ送るなど）は、proxy が 1 つの tx で全件を処理するため起こりません（全件成功か全件 revert）。
 - 実ウォレット（MetaMask 等）での N 回署名は未検証（UI はモックウォレットで検証）。
 
-## 実装レビュー対応（2026-12-08、UIデザイン専門ボットのレビュー `/workspace/eas-42-badge-app-design/visual-finish/review.md`）
+## 実装レビュー対応（2026-12-08、UIデザイン専門ボットのレビュー `visual-finish/review.md`）
 
 見た目は仕上げ版 CSS（`visual-finish.css`）で `src/style.css` を丸ごと置き換え、`renderBulkResult` の UID を `<span class="uid">` で包みました（UID の省略表示）。
 

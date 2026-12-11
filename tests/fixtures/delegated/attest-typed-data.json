@@ -1,0 +1,39 @@
+{
+  "types": {
+    "EIP712Domain": [
+      {"name":"name","type":"string"},
+      {"name":"version","type":"string"},
+      {"name":"chainId","type":"uint256"},
+      {"name":"verifyingContract","type":"address"}
+    ],
+    "Attest": [
+      {"name":"attester","type":"address"},
+      {"name":"schema","type":"bytes32"},
+      {"name":"recipient","type":"address"},
+      {"name":"expirationTime","type":"uint64"},
+      {"name":"revocable","type":"bool"},
+      {"name":"refUID","type":"bytes32"},
+      {"name":"data","type":"bytes"},
+      {"name":"value","type":"uint256"},
+      {"name":"deadline","type":"uint64"}
+    ]
+  },
+  "primaryType": "Attest",
+  "domain": {
+    "name": "EIP712Proxy",
+    "version": "1.4.0",
+    "chainId": 421018001,
+    "verifyingContract": "0x691925696765C41057D7f64e2b165B6109f79D8E"
+  },
+  "message": {
+    "attester": "0x598d7dF0dD3aDe8c045376755B4CDbC6Ec10B9Db",
+    "schema": "0x6fcfbd6e5d89582d2b56649925660fa75009b904b5876782711295ad48947610",
+    "recipient": "0x598d7dF0dD3aDe8c045376755B4CDbC6Ec10B9Db",
+    "expirationTime": 0,
+    "revocable": true,
+    "refUID": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "data": "0x000000000000000000000000000000000000000000000000000000000000006000000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000000a54657374204576656e74000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004746573740000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000224761736c6573732064656c656761746564206174746573746174696f6e2074657374000000000000000000000000000000000000000000000000000000000000",
+    "value": 0,
+    "deadline": 1797296592
+  }
+}
