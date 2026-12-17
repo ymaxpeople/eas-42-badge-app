@@ -515,3 +515,46 @@ dialog.modal::backdrop { background: var(--overlay); }
 /* ヒント類は --sub に寄せる（--faint は入力欄の中のプレースホルダ専用） */
 .field-msg, .counter, .footer { color: var(--sub); }
 .opt, .steps li { color: var(--sub); }
+
+/* ---------- 19. 暗いテーマの入力欄コントラスト修正（2026-12-17） ----------
+   暗いテーマだけで、入力欄（input[type=text] / datetime-local・textarea・select）の色を明示する。
+   明るいテーマは変えない。値は DESIGN.md の暗いテーマのトークンを使う。
+   - 入力文字: --ink #f2f2f5 / 背景 --card #14141d（16.38:1）
+   - プレースホルダ: --faint #7d7d8c（4.52:1）
+   - 枠: --control-line #5c5c6e は入力欄の背景に対して 2.80:1 で 3:1 に届かないため、
+     入力欄の枠だけ --input-line #6b6b80（背景に対して 3.52:1、ページ背景に対して 3.78:1）にする
+   - 無効状態: 透明度 .62 ではなく色で表す（文字 --sub #9a9aa8 = 6.27:1、背景 --card-2 #191924）
+   - 自動入力（:-webkit-autofill）: ブラウザが背景と文字色を上書きするので、テーマの色に戻す
+   - color-scheme: dark は [data-theme="dark"] で指定済み（datetime-local の暦アイコンやスクロールバーが暗色になる） */
+[data-theme="dark"] { --input-line: #6b6b80; }
+[data-theme="dark"] :is(input[type="text"], input[type="datetime-local"], textarea, select) {
+  background-color: var(--card);
+  color: var(--ink);
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  border-color: var(--input-line);
+}
+[data-theme="dark"] :is(input, textarea)::placeholder {
+  color: var(--faint);
+  -webkit-text-fill-color: var(--faint);
+  opacity: 1;
+}
+[data-theme="dark"] :is(input[type="text"], input[type="datetime-local"], textarea, select):focus {
+  border-color: var(--accent);
+}
+[data-theme="dark"] .field[data-invalid="true"] :is(input, textarea) { border-color: var(--danger); }
+[data-theme="dark"] :is(input[type="text"], input[type="datetime-local"], textarea, select):disabled {
+  opacity: 1;
+  background-color: var(--card-2);
+  color: var(--sub);
+  -webkit-text-fill-color: var(--sub);
+  border-color: var(--control-line);
+}
+[data-theme="dark"] :is(input, textarea):-webkit-autofill,
+[data-theme="dark"] :is(input, textarea):-webkit-autofill:hover,
+[data-theme="dark"] :is(input, textarea):-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--card) inset;
+  box-shadow: 0 0 0 1000px var(--card) inset;
+}
