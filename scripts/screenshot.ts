@@ -34,6 +34,34 @@ function waitPort(port: number, timeoutMs = 20_000) {
   });
 }
 
+/**
+ * 画面の言語を日本語に固定する（localStorage "eas42.lang"）。
+ * headless Chrome の navigator.language は en-US なので、指定しないと UI が英語になる。
+ */
+const FORCE_JA_SRC = `try{localStorage.setItem("eas42.lang","ja")}catch(e){}`;
+
+/**
+ * 結果の待ち条件は表示文言ではなく DOM の目印で判定する（言語に依存しない）。
+ * - 閲覧: 件数 [data-count] / 0 件の案内 .notice--info / エラー [data-error]
+ * - 発行: 直接発行の完了 [data-result="attest-direct"] / 署名完了 [data-result="attest-signed"] / エラー [data-error]
+ */
+const viewDone = () => {
+  const el = document.getElementById("view-result");
+  return !!el && (!!el.querySelector("[data-count]") || !!el.querySelector(".notice--info") || !!el.querySelector("[data-error]"));
+};
+const issueDone = (result: string) => {
+  const el = document.getElementById("issue-result");
+  return !!el && (!!el.querySelector(`[data-result="${result}"]`) || !!el.querySelector("[data-error]"));
+};
+
+/** 公開内容の確認チェック（#chk-ack）を入れる。未チェックだと発行・署名ボタンは無効のまま。発行・署名の完了後は自動で外れる。 */
+async function ackPublic(page: { $eval: (sel: string, fn: (el: Element) => void) => Promise<void> }) {
+  await page.$eval("#chk-ack", (el) => {
+    const c = el as HTMLInputElement;
+    if (!c.checked) c.click();
+  });
+}
+
 /** ブラウザ内モックウォレット（tsx の __name 注入を避けるため文字列で持つ）。署名と送信は Node 側へ橋渡しする。 */
 const MOCK_WALLET_SRC = (addr: string) => `
 (() => {
@@ -84,6 +112,7 @@ async function main() {
     const view = await browser.newPage();
     view.on("dialog", (d) => void d.dismiss());
     await view.setViewport({ width: 1280, height: 1100 });
+    await view.evaluateOnNewDocument(FORCE_JA_SRC);
     await view.goto(`http://127.0.0.1:${PORT}/#/view`, { waitUntil: "networkidle0" });
     for (const [file, addr] of [
       ["03-view-delegated-recipient.png", "0x598d7dF0dD3aDe8c045376755B4CDbC6Ec10B9Db"],
@@ -92,7 +121,7 @@ async function main() {
       await view.$eval("#v-address", (el) => ((el as HTMLInputElement).value = ""));
       await view.type("#v-address", addr);
       await view.click("#btn-search");
-      await view.waitForFunction(() => /件（取得元|見つかりませんでした|err-box/.test(document.getElementById("view-result")?.innerHTML ?? ""), {
+      await view.waitForFunction(viewDone, {
         timeout: 60_000,
       });
       await sleep(400);
@@ -118,6 +147,7 @@ async function main() {
       });
       return hash;
     });
+    await page.evaluateOnNewDocument(FORCE_JA_SRC);
     await page.evaluateOnNewDocument(MOCK_WALLET_SRC(MOCK.address));
     // アプリの読み取り RPC をフォークへ向ける
     await page.setRequestInterception(true);
@@ -152,8 +182,9 @@ async function main() {
     console.log("saved 01-issue-mode-a.png");
 
     // Mode A: 直接発行（フォーク上）
+    await ackPublic(page);
     await page.click("#btn-attest");
-    await page.waitForFunction(() => /発行しました|err-box/.test(document.getElementById("issue-result")?.innerHTML ?? ""), { timeout: 90_000 });
+    await page.waitForFunction(issueDone, { timeout: 90_000 }, "attest-direct");
     await sleep(300);
     await page.screenshot({ path: path.join(OUT, "02-issue-mode-a-result.png"), fullPage: true });
     console.log("saved 02-issue-mode-a-result.png |", (await page.$eval("#issue-result", (el) => el.textContent ?? "")).replace(/\s+/g, " ").slice(0, 400));
@@ -161,8 +192,9 @@ async function main() {
     // Mode B: 署名のみ
     await page.click("#mode-b");
     await sleep(300);
+    await ackPublic(page);
     await page.click("#btn-sign");
-    await page.waitForFunction(() => /署名しました|err-box/.test(document.getElementById("issue-result")?.innerHTML ?? ""), { timeout: 60_000 });
+    await page.waitForFunction(issueDone, { timeout: 60_000 }, "attest-signed");
     await sleep(300);
     await page.screenshot({ path: path.join(OUT, "05-issue-mode-b-payload.png"), fullPage: true });
     console.log("saved 05-issue-mode-b-payload.png |", (await page.$eval("#issue-result", (el) => el.textContent ?? "")).replace(/\s+/g, " ").slice(0, 300));
