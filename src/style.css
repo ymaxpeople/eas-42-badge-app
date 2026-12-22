@@ -1,95 +1,115 @@
-/* ==========================================================================
-   42 バッジ — デザイン仕様書（明暗テーマ＋バッジプレビュー）準拠の作り直し版
-   クラス名は現行のまま。末尾に「コントラスト修正（採用済み）」の上書きあり。
-   新しいクラス: .theme-switch / .badge-preview（.bp-*）/ .mark（img → span）。
-   色はすべて CSS 変数経由。テーマは <html data-theme="light|dark"> の差し替えだけで切り替わる。
-   ========================================================================== */
+/*
+ * 42 バッジ スタイルシート — 案A「静謐な証明書・ギャラリー型」
+ * 設計書: /workspace/eas-42-badge-app-design/home-redesign-plan-a/DESIGN-SPEC.md
+ * すべての色は :root / [data-theme="dark"] の CSS 変数で定義する（部品側に直接書かない）。
+ */
 
-/* ---------- 1. トークン（仕様書の値そのまま） ---------- */
+/* ---------- 1. トークン（案A 設計書 3.1 / 3.2） ---------- */
 :root, [data-theme="light"] {
-  --bg: linear-gradient(180deg, #eef3fb, #f7faff 30%); /* 青みがかった白 */
-  --frame: #dbe4f2;
-  --ink: #16233a;        /* 本文 */
-  --sub: #6b7a94;        /* 補足 */
-  --faint: #8494b0;      /* ヒント */
-  --card: #ffffff;       /* 入力欄・カード */
-  --line: #d3deee;       /* 枠線 */
-  --line2: #dbe4f2;      /* 区切り線 */
-  --label: #42557a;      /* ラベル */
-  --accent: #e8a200;     /* 金（枠・下線） */
-  --accent-ink: #9a6a00; /* 金（文字） */
-  --accent-soft: #fff6dd;/* 選択状態の背景 */
-  --warn-bg: #fff8e6;
-  --warn-ink: #6d5a1e;
+  --bg: #F6F3EC;
+  --page: #F6F3EC;
+  --card: #FFFDF8;
+  --card-2: #EFECE3;
+  --ink: #1F2430;
+  --sub: #5B5F6B;
+  --faint: #5B5F6B;
+  --label: #1F2430;
+  --line: #D9D3C5;
+  --line2: #E5E0D3;
+  --frame: #D9D3C5;
+  --control-line: #8A8578; /* 入力欄・ボタン・切り替え部品の枠（3:1 以上） */
 
-  /* --- 追加（仕様書に無い状態色・面。値は仕様の色相に合わせて決めた） --- */
-  --page: #f3f7fd;            /* 単色が必要な所（固定ボタン帯・表の見出し）。--bg の中間色 */
-  --card-2: #f4f7fc;          /* カード内の一段沈んだ面（バッジ一覧のカード・コード） */
-  --danger: #c4362b;          /* 文字・枠。白上 5.4:1 */
-  --danger-soft: #fdeeec;
-  --danger-solid: #c4362b;    /* 白文字 5.4:1 */
-  --ok-soft: #e7f6ef;
-  --info: #2f6fd0;            /* 白上 4.9:1 */
-  --info-soft: #eaf1fc;
-  --neutral-ink: #5a6882;
-  --neutral-soft: #edf1f7;
-  --overlay: rgba(22, 35, 58, .45);
-  --shadow-card: 0 1px 2px rgba(30, 50, 100, .06);
+  --btn-primary-bg: #1E2A44;
+  --btn-primary-ink: #FFFFFF;
+
+  --accent: #7A5A12;
+  --accent-ink: #7A5A12;
+  --accent-soft: rgba(122, 90, 18, 0.08);
+
+  --warn-bg: #EFE6D2;
+  --warn-ink: #6B4E0E;
+
+  --ok: #1F6B45;
+  --ok-ink: #1F6B45;
+  --ok-soft: #E3EFE7;
+  --neutral-ink: #5B5F6B;
+  --neutral-soft: #EAE7DF;
+  --danger: #B42318;
+  --danger-soft: #FCECEB;
+  --danger-solid: #B42318;
+  --info: #1E2A44;
+  --info-soft: #EAEFF6;
+
+  --overlay: rgba(20, 22, 27, 0.48);
+  --shadow-card: none;
   color-scheme: light;
 }
-[data-theme="dark"] {
-  --bg: #0b0b10;
-  --frame: #26262f;
-  --ink: #f2f2f5;
-  --sub: #9a9aa8;
-  --faint: #7d7d8c;
-  --card: #14141d;
-  --line: #26262f;
-  --line2: #23232e;
-  --label: #b9b9c6;
-  --accent: #f5b301;
-  --accent-ink: #ffd34d;
-  --accent-soft: rgba(245,179,1,.09);
-  --warn-bg: rgba(245,179,1,.06);
-  --warn-ink: #d8d2bd;
 
-  --page: #0b0b10;
-  --card-2: #191924;
-  --danger: #ff8a80;
-  --danger-soft: rgba(255, 138, 128, .10);
-  --danger-solid: #c4362b;
-  --ok-soft: rgba(34, 181, 115, .12);
-  --info: #8ab8ff;
-  --info-soft: rgba(138, 184, 255, .08);
-  --neutral-ink: #b9b9c6;
-  --neutral-soft: rgba(185, 185, 198, .10);
-  --overlay: rgba(0, 0, 0, .66);
+[data-theme="dark"] {
+  --bg: #14161B;
+  --page: #14161B;
+  --card: #1C1F26;
+  --card-2: #242832;
+  --ink: #ECE8DF;
+  --sub: #A9A69E;
+  --faint: #A9A69E;
+  --label: #ECE8DF;
+  --line: #33373F;
+  --line2: #2A2E36;
+  --frame: #33373F;
+  --control-line: #6C707B; /* 背景に対して 3:1 以上 */
+  --input-line: #737885;
+
+  --btn-primary-bg: #E6DFCF;
+  --btn-primary-ink: #14161B;
+
+  --accent: #D8B66A;
+  --accent-ink: #D8B66A;
+  --accent-soft: rgba(216, 182, 106, 0.12);
+
+  --warn-bg: #2B2619;
+  --warn-ink: #E0C58A;
+
+  --ok: #7FCBA0;
+  --ok-ink: #7FCBA0;
+  --ok-soft: #1B2A22;
+  --neutral-ink: #A9A69E;
+  --neutral-soft: #262930;
+  --danger: #FF8A80;
+  --danger-soft: rgba(255, 138, 128, 0.12);
+  --danger-solid: #C4362B;
+  --info: #A9B8D6;
+  --info-soft: rgba(169, 184, 214, 0.10);
+
+  --overlay: rgba(0, 0, 0, 0.68);
   --shadow-card: none;
   color-scheme: dark;
 }
+
 /* 両テーマ共通 */
 :root {
-  --gold-grad: linear-gradient(135deg, #ffd34d, #f0a500);
-  --gold-ink: #1a1400;     /* 金背景の上の文字 */
-  --preview-bg: linear-gradient(155deg, #1d2c4d, #101c33 62%);
-  --preview-ink: #f2f5fc;
-  --preview-sub: #93a7c9;
-  --ok: #22b573;           /* 接続ドット */
-  --ok-ink: #1d9e68;       /* 「ガス代 不要」 */
+  /* バッジカード（紺固定・設計書 3.1） */
+  --cert-bg: #16213A;
+  --cert-ink: #F2F5FC;
+  --cert-sub: #A9B8D6;
+  --cert-gold: #C9A85A;
+  --cert-edge: #0C1426;
+  --cert-shadow: rgba(5, 8, 15, 0.35);
 
-  --focus-ring: 0 0 0 3px rgba(232, 162, 0, .16);
+  --focus-ring: 0 0 0 3px rgba(122, 90, 18, 0.22);
 
-  --font: -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
-  --mono: ui-monospace, Menlo, monospace;
+  --font-heading: 'Shippori Mincho', 'Noto Serif JP', 'Noto Serif SC', 'Hiragino Mincho ProN', serif;
+  --font: 'Noto Sans JP', 'Noto Sans SC', 'Hiragino Kaku Gothic ProN', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
 
   /* 余白（4px グリッド） */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
-  /* 角丸 */
-  --r-card: 18px; --r-input: 12px; --r-mode: 14px; --r-cta: 14px; --r-pill: 999px;
+  /* 角丸（案A: ボタン・入力欄 4px、バッジカード 10px） */
+  --r-card: 6px; --r-input: 4px; --r-mode: 6px; --r-cta: 4px; --r-cert: 10px; --r-pill: 999px;
   /* 文字 */
-  --fs-h1: 17px; --fs-h2: 14px; --fs-body: 14px; --fs-sm: 13px; --fs-xs: 11px;
+  --fs-h1: 17px; --fs-h2: 15px; --fs-body: 14px; --fs-sm: 13px; --fs-xs: 11px;
 
-  /* 旧トークン名の別名（ui.ts / main.ts の style 属性が参照しているので残す） */
+  /* 互換別名 */
   --gold: var(--accent);
   --text: var(--ink);
   --muted: var(--sub);
@@ -331,7 +351,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .btn.primary { background: var(--gold-grad); color: var(--gold-ink); border-color: transparent; box-shadow: 0 6px 16px rgba(240, 165, 0, .28); }
 .btn.primary:hover { filter: brightness(1.04); }
 .btn.small { min-height: 32px; padding: 5px 12px; font-size: 12px; border-radius: 10px; }
-.btn.small.primary { box-shadow: 0 3px 10px rgba(240, 165, 0, .3); }
+.btn.small.primary { box-shadow: none; }
 .btn.ghost { background: none; border-color: transparent; color: var(--sub); font-weight: 500; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; box-shadow: none; }
 .btn.ghost:hover { color: var(--ink); }
 .btn.danger { background: var(--card); color: var(--danger); border-color: var(--danger); }
@@ -510,8 +530,7 @@ dialog.modal::backdrop { background: var(--overlay); }
 /* ---------- 18. コントラスト修正（採用済み 2026-12-11） ----------
    仕様書のトークン値は上に残し、ここで上書きする（WCAG 1.4.3 / 1.4.11）。
    フォーム部品（入力欄・方法カード・ピル・セグメント・ボタン）の枠は --control-line、区切り線は --line のまま。 */
-[data-theme="light"] { --sub: #627088; --accent-ink: #946600; --ok-ink: #188155; --faint: #63779b; }
-:root { --control-line: #7d8ca8; } [data-theme="dark"] { --control-line: #5c5c6e; }
+/* 案A のトークンでコントラスト 4.5:1 / 3:1 以上を担保済み */
 /* ヒント類は --sub に寄せる（--faint は入力欄の中のプレースホルダ専用） */
 .field-msg, .counter, .footer { color: var(--sub); }
 .opt, .steps li { color: var(--sub); }
@@ -526,7 +545,7 @@ dialog.modal::backdrop { background: var(--overlay); }
    - 無効状態: 透明度 .62 ではなく色で表す（文字 --sub #9a9aa8 = 6.27:1、背景 --card-2 #191924）
    - 自動入力（:-webkit-autofill）: ブラウザが背景と文字色を上書きするので、テーマの色に戻す
    - color-scheme: dark は [data-theme="dark"] で指定済み（datetime-local の暦アイコンやスクロールバーが暗色になる） */
-[data-theme="dark"] { --input-line: #6b6b80; }
+/* --input-line は [data-theme="dark"] トークンで定義済み */
 [data-theme="dark"] :is(input[type="text"], input[type="datetime-local"], textarea, select) {
   background-color: var(--card);
   color: var(--ink);
@@ -557,4 +576,462 @@ dialog.modal::backdrop { background: var(--overlay); }
   caret-color: var(--ink);
   -webkit-box-shadow: 0 0 0 1000px var(--card) inset;
   box-shadow: 0 0 0 1000px var(--card) inset;
+}
+
+
+/* ================================================================
+   案A「静謐な証明書・ギャラリー型」レイアウト・部品・証明書カード
+   ================================================================ */
+
+html, body { overflow-x: hidden; }
+.app { max-width: 416px; width: 100%; margin: 0 auto; padding: 18px 18px 32px; }
+
+/* テストネット帯（全画面最上部・設計書 3.1 / 5.5） */
+.env-banner {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border-bottom: 1px solid var(--line);
+  font-weight: 500;
+}
+.env-banner .icon { color: var(--warn-ink); }
+
+/* ヘッダー（左: 見出し書体の 42 バッジ / 右: ウォレット＋テーマ切替） */
+.top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+.brand { display: flex; align-items: center; min-width: 0; }
+.brand-link { text-decoration: none; color: inherit; display: inline-flex; align-items: center; min-height: 44px; }
+.brand-link:hover { text-decoration: none; }
+.top h1 {
+  font-family: var(--font-heading);
+  font-size: var(--fs-h1);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  margin: 0;
+}
+
+.header-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; max-width: 210px; }
+
+/* テーマ切り替え（案A: 主要ボタン色で選択表示、金グラデなし） */
+.theme-switch { border-radius: var(--r-input); padding: 2px; border-color: var(--control-line); }
+.theme-switch label span { border-radius: 3px; padding: 5px 10px; font-size: 11px; min-height: 28px; display: inline-flex; align-items: center; }
+.theme-switch label:has(input:checked) span { background: var(--btn-primary-bg); color: var(--btn-primary-ink); font-weight: 700; }
+
+/* ヘッダー下 3 項目ナビゲーション（ホーム / 発行 / 確認） */
+.nav-bar {
+  display: flex;
+  gap: 20px;
+  margin: 0 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+.nav-item {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 10px 2px;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sub);
+  white-space: nowrap;
+  transition: color .2s, border-color .2s;
+}
+.nav-item:hover { color: var(--ink); }
+.nav-item[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--accent);
+}
+
+/* ボタン・入力欄（案A: 控えめな角丸 4px・金グラデなし・タップ領域確保） */
+.btn { border-radius: var(--r-cta); min-height: 44px; border-color: var(--control-line); }
+.btn.small { min-height: 36px; border-radius: var(--r-cta); }
+.btn.primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  border: 1px solid var(--btn-primary-bg);
+  box-shadow: none;
+}
+.btn.primary:hover { opacity: 0.92; filter: none; }
+.actions.sticky .btn.primary {
+  border-radius: var(--r-cta);
+  min-height: 46px;
+  box-shadow: none;
+}
+input[type="text"], input[type="datetime-local"], textarea, select {
+  border-radius: var(--r-input);
+}
+
+/* 見出し書体は見出しだけに使う（設計書 3.2） */
+h2, .sec-h, .home-title, .step-h {
+  font-family: var(--font-heading);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- ホーム画面 ---------- */
+.home-hero { margin: 4px 0 24px; }
+.home-title {
+  margin: 0 0 10px;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.home-lead {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--sub);
+}
+.home-sec { margin: 0 0 24px; }
+.sec-h {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.4;
+}
+.home-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.home-search-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+}
+.home-search-row .btn {
+  flex: 0 0 auto;
+  padding-inline: 14px;
+  white-space: nowrap;
+}
+.home-sample-cap { margin: 10px 0 0; text-align: center; }
+.home-cta {
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.home-cta .hint { margin: 0 0 12px; }
+.home-cta .btn.primary { width: 100%; }
+
+.home-conn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-input);
+  background: var(--card);
+  font-size: 12.5px;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+.home-conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
+.home-conn--warn { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+
+.home-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.home-actions .btn { width: 100%; justify-content: center; }
+
+.empty-box {
+  padding: 18px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-input);
+  background: var(--card);
+  text-align: center;
+}
+.empty-box .hint { margin: 0; }
+.empty-box .actions { justify-content: center; margin-top: 12px; }
+
+/* ---------- 証明書バッジカード（設計書 4章・紺固定） ---------- */
+.cert-wrap {
+  position: relative;
+  padding-bottom: 5px; /* 下エッジ 3px + 接地の影 5px の空間 */
+}
+.cert-card {
+  position: relative;
+  aspect-ratio: 1.586 / 1;
+  min-height: 210px;
+  border-radius: var(--r-cert);
+  background: var(--cert-bg);
+  color: var(--cert-ink);
+  border: 1.2px solid var(--cert-gold);
+  box-shadow:
+    0 3px 0 0 var(--cert-edge),
+    0 5px 0 0 var(--cert-shadow);
+  padding: 18px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+/* 金の二重枠（内側 7px + 11px） */
+.cert-card::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 0.8px solid rgba(201, 168, 90, 0.6);
+  border-radius: 5px;
+  pointer-events: none;
+}
+.cert-card::after {
+  content: "";
+  position: absolute;
+  inset: 11px;
+  border: 0.6px solid rgba(201, 168, 90, 0.28);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+/* 上部層 */
+.cert-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 0.7px solid rgba(201, 168, 90, 0.42);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+.cert-brand {
+  font-family: var(--font-heading);
+  font-weight: 700;
+  color: var(--cert-gold);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.cert-top-right {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--cert-sub);
+  min-width: 0;
+  text-align: right;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.cert-cat { color: var(--cert-sub); }
+.cert-cat[data-empty="true"] { opacity: 0.65; }
+.cert-dot { color: var(--cert-gold); opacity: 0.7; }
+.cert-net { color: var(--cert-sub); white-space: nowrap; }
+
+/* 中央層 */
+.cert-mid {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  padding: 2px 0;
+}
+.cert-seal {
+  width: 50px;
+  height: 50px;
+  flex: none;
+  color: var(--cert-gold);
+}
+.cert-seal-num {
+  font-family: var(--font-heading);
+  font-size: 20px;
+  font-weight: 700;
+  fill: var(--cert-gold);
+}
+.cert-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cert-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-bottom: 3px;
+  border: 0.7px solid rgba(201, 168, 90, 0.65);
+  border-radius: 3px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--cert-gold);
+  line-height: 1.4;
+}
+.cert-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--cert-ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.cert-title--sm { font-size: 15px; line-height: 1.32; }
+.cert-title--xs { font-size: 13.5px; line-height: 1.34; }
+.cert-title[data-empty="true"] { opacity: 0.6; }
+.cert-no {
+  margin: 4px 0 0;
+  font-size: 10px;
+  color: var(--cert-sub);
+  letter-spacing: 0.04em;
+  word-break: normal;
+}
+
+/* 下部層 */
+.cert-foot {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding-top: 7px;
+  border-top: 0.7px solid rgba(201, 168, 90, 0.42);
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.85fr);
+  gap: 8px;
+}
+.cert-foot dt {
+  font-size: 9px;
+  color: var(--cert-sub);
+  line-height: 1.3;
+  margin-bottom: 2px;
+}
+.cert-foot dd {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--cert-ink);
+  line-height: 1.3;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.cert-status { font-weight: 700; }
+.cert-status--valid { color: #8DD4AC; }
+.cert-status--expired { color: var(--cert-sub); }
+.cert-status--revoked { color: #FF9E96; }
+
+/* 発行画面のプレビュー領域（既存の .badge-preview 外枠を無効化し .cert-card だけで表現） */
+.badge-preview {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0 0 20px;
+  box-shadow: none;
+}
+
+/* 一覧のバッジ項目（カードの中にカードを入れない: 上に証明書カード、下にフラットな補足・操作） */
+.badge-list { display: flex; flex-direction: column; gap: 16px; }
+.badge-card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.badge-below {
+  padding: 10px 2px 14px;
+  border-bottom: 1px solid var(--line2);
+}
+.badge-card:last-child .badge-below { border-bottom: 0; padding-bottom: 4px; }
+.badge-pending-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.badge-desc { margin: 0 0 6px; font-size: 13px; color: var(--ink); line-height: 1.6; }
+.badge-state-line { margin: 0 0 10px; font-size: 11.5px; color: var(--sub); display: flex; align-items: center; gap: 5px; }
+.badge-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 読み込み中スケルトン（カードと同じ 1.586:1・角丸 10px） */
+.cert-loading-msg { margin: 0 0 8px; }
+.cert-skeleton {
+  aspect-ratio: 1.586 / 1;
+  border-radius: var(--r-cert);
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+/* 実行前の手数料・負担・失敗時挙動の事前表示（設計書 5.3） */
+.presubmit {
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-input);
+  background: var(--card);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+.presubmit-title {
+  margin: 0 0 6px;
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ink);
+}
+.presubmit ul {
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--sub);
+}
+.presubmit li { margin: 2px 0; }
+
+/* フッターの 4 言語切り替え（380px 幅でも折り返し・はみ出しゼロで 1 行表示） */
+.footer {
+  margin-top: 28px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line2);
+  text-align: center;
+}
+.lang-switch {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-input);
+  background: var(--card);
+}
+.lang-switch label { display: inline-flex; cursor: pointer; flex: 0 0 auto; }
+.lang-switch label span {
+  padding: 6px 11px;
+  border-radius: 3px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--sub);
+  white-space: nowrap;
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+}
+.lang-switch label:has(input:checked) span {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+@media (max-width: 390px) {
+  .app { padding-inline: 16px; }
+  .cert-card { padding: 15px 16px 14px; }
+  .cert-seal { width: 44px; height: 44px; }
+  .cert-title { font-size: 16.5px; }
+  .cert-title--sm { font-size: 14px; }
+  .cert-title--xs { font-size: 12.5px; }
+  .lang-switch label span { padding: 6px 9px; font-size: 11px; }
 }

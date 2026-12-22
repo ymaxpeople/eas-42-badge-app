@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ja } from "../src/locales/ja";
 import { en } from "../src/locales/en";
 import { es } from "../src/locales/es";
+import { zhCN } from "../src/locales/zh-CN";
 import { parseExpiration } from "../src/expiry";
 
 
@@ -14,7 +15,7 @@ function flatten(o: unknown, prefix = "", out: Record<string, string> = {}): Rec
   }
   return out;
 }
-const F = { ja: flatten(ja), en: flatten(en), es: flatten(es) };
+const F = { ja: flatten(ja), en: flatten(en), es: flatten(es), "zh-CN": flatten(zhCN) };
 const varsOf = (s: string) => [...s.matchAll(/\{(\w+)(?::html)?\}/g)].map((m) => m[0]).sort();
 
 describe("辞書（ja / en / es）", () => {
@@ -23,10 +24,11 @@ describe("辞書（ja / en / es）", () => {
     expect(jk.length).toBeGreaterThan(300); // 230（基本）+ bulk
     expect(Object.keys(F.en).sort()).toEqual(jk);
     expect(Object.keys(F.es).sort()).toEqual(jk);
+    expect(Object.keys(F["zh-CN"]).sort()).toEqual(jk);
   });
 
   it("空文字の値が無い（ja の「—」だけは意図的）", () => {
-    for (const lang of ["ja", "en", "es"] as const) {
+    for (const lang of ["ja", "en", "es", "zh-CN"] as const) {
       for (const [k, v] of Object.entries(F[lang])) expect(v.length, `${lang}:${k}`).toBeGreaterThan(0);
     }
   });
@@ -35,11 +37,12 @@ describe("辞書（ja / en / es）", () => {
     for (const k of Object.keys(F.ja)) {
       expect(varsOf(F.en[k]), `en:${k}`).toEqual(varsOf(F.ja[k]));
       expect(varsOf(F.es[k]), `es:${k}`).toEqual(varsOf(F.ja[k]));
+      expect(varsOf(F["zh-CN"][k]), `zh-CN:${k}`).toEqual(varsOf(F.ja[k]));
     }
   });
 
   it("複数形のキーは one/other の両方がある", () => {
-    for (const d of [ja, en, es]) {
+    for (const d of [ja, en, es, zhCN]) {
       expect(typeof d.view.summary.one).toBe("string");
       expect(typeof d.view.summary.other).toBe("string");
       expect(typeof d.mode.deadlineOption.one).toBe("string");
@@ -51,14 +54,14 @@ describe("辞書（ja / en / es）", () => {
     const cjk = /[\u3040-\u30ff\u3400-\u9fff]/;
     for (const lang of ["en", "es"] as const) {
       for (const [k, v] of Object.entries(F[lang])) {
-        if (k === "lang.name.ja") continue;
+        if (k === "lang.name.ja" || k === "lang.name.zh-CN") continue;
         expect(cjk.test(v), `${lang}:${k} = ${v}`).toBe(false);
       }
     }
   });
 
   it("辞書内の HTML タグは <strong> と <span class=\"mono\"> だけ（想定外のタグを入れない）", () => {
-    for (const lang of ["ja", "en", "es"] as const) {
+    for (const lang of ["ja", "en", "es", "zh-CN"] as const) {
       for (const [k, v] of Object.entries(F[lang])) {
         const tags = [...v.matchAll(/<\/?([a-z]+)[^>]*>/g)].map((m) => m[1]);
         for (const tg of tags) expect(["strong", "span"], `${lang}:${k}`).toContain(tg);
@@ -68,7 +71,7 @@ describe("辞書（ja / en / es）", () => {
 
   it("辞書に載っているステータス語は 3 言語で異なる（コピペ漏れの検出）", () => {
     for (const k of ["status.valid", "status.expired", "status.revoked", "tabs.issue", "view.search"]) {
-      expect(new Set([F.ja[k], F.en[k], F.es[k]]).size, k).toBe(3);
+      expect(new Set([F.ja[k], F.en[k], F.es[k], F["zh-CN"][k]]).size, k).toBe(4);
     }
   });
 });
@@ -113,6 +116,10 @@ describe("言語の判定と保存・日時整形（モジュールを読み直�
     expect((await load()).detectLang()).toBe("es");
     stubEnv({ languages: ["en-GB"] });
     expect((await load()).detectLang()).toBe("en");
+    stubEnv({ languages: ["zh-CN"] });
+    expect((await load()).detectLang()).toBe("zh-CN");
+    stubEnv({ languages: ["zh"] });
+    expect((await load()).detectLang()).toBe("zh-CN");
   });
 
   it("どれにも当たらなければ ja", async () => {

@@ -14,7 +14,7 @@ export const es = {
   lang: {
     groupLabel: "Idioma de visualización",
     changed: "El idioma de visualización cambió a español",
-    name: { ja: "日本語", en: "English", es: "Español" },
+    name: { ja: "日本語", en: "EN", es: "ES", "zh-CN": "中文" },
   },
 
   env: {
@@ -28,8 +28,9 @@ export const es = {
 
   tabs: {
     label: "Pantallas",
-    issue: "Emitir una insignia",
-    view: "Ver y revocar insignias",
+    home: "Inicio",
+    issue: "Emitir",
+    view: "Verificar",
   },
 
   wallet: {
@@ -40,6 +41,8 @@ export const es = {
     wrongNetwork: "Red incorrecta",
     copyConnected: "Copiar la dirección conectada",
     copyAddress: "Copiar dirección",
+    networkName: "Red de pruebas de 42 Chain",
+    connectedStatus: "Conectado {addr} · {network}",
   },
 
   banner: {
@@ -207,6 +210,7 @@ export const es = {
     filterAll: "Todas",
     noneInFilter: "No hay insignias con este estado.",
     connectToRevokeHint: "Conecte su billetera para revocar las insignias que emitió.",
+    loading: "Cargando insignias",
   },
 
   status: {
@@ -381,13 +385,66 @@ export const es = {
     notConnected: "Sin conectar",
   },
 
+  home: {
+    heroTitle: "Convierta la asistencia en insignias verificables.",
+    heroLead: "Registre la participación en eventos en la red de pruebas de 42 Chain con EAS para que cualquiera pueda verificarla.",
+    searchLabel: "Verificar insignias por dirección (sin conectar billetera)",
+    searchPlaceholder: "Introduzca una dirección que empiece por 0x",
+    searchButton: "Verificar",
+    sampleSectionTitle: "Insignia de muestra",
+    sampleCaption: "Esta vista es una muestra. No es una insignia real.",
+    issueCtaTitle: "Emitir una insignia",
+    issueCtaLead: "Se necesita conectar una billetera para emitir insignias.",
+    issueCtaButton: "Conectar billetera para emitir",
+    actionIssue: "Emitir una insignia",
+    actionView: "Verificar insignias",
+    receivedTitle: "Insignias recibidas",
+    receivedEmpty: "Todavía no hay insignias para esta dirección.",
+    receivedEmptyAction: "Verificar otra dirección",
+    receivedError: "No se pudo obtener la lista de insignias. Compruebe su conexión de red.",
+    receivedRetry: "Volver a cargar",
+    issuedTitle: "Insignias emitidas",
+    issuedLead: "Muestra emisiones directas en la cadena y registros emitidos o firmados en este dispositivo.",
+    issuedEmpty: "Todavía no hay insignias emitidas desde esta dirección.",
+    issuedEmptyAction: "Emitir una insignia",
+    issuedError: "No se pudo obtener la lista de insignias emitidas. Compruebe su conexión de red.",
+    issuedRetry: "Volver a cargar",
+    issuedPendingTag: "Firmada · pendiente de envío por el operador (registro local)",
+    loadingBadges: "Cargando insignias",
+  },
+
+  cert: {
+    brand: "42 Insignia",
+    testnet: "Red de pruebas",
+    sample: "Muestra",
+    preview: "Vista previa",
+    sampleCategory: "Categoría de muestra",
+    sampleEvent: "Taller de otoño",
+    recipient: "Destinatario",
+    issuedDate: "Fecha de emisión",
+    status: "Estado",
+  },
+
+  presubmit: {
+    title: "Antes de enviar",
+    payerDirect: "El emisor paga la tarifa de gas.",
+    payerSigned: "Sin tarifa de gas (el equipo operador envía la transacción).",
+    estimate: "Tarifa de gas estimada: ~{fee} TEST42",
+    estimateUnavailable: "Tarifa de gas estimada: no se pudo estimar",
+    estimatePending: "Tarifa de gas estimada: se calculará al completar los campos obligatorios",
+    noTransfer: "No se transfiere dinero ni tokens (es una operación de registro).",
+    onFailDirect: "Si falla, no se crea ningún registro (puede consumirse gas).",
+    onFailSigned: "Firmar por sí solo no completa la emisión. Si falla, no se crea ningún registro.",
+    bulkSummaryDirect: "{n} destinatarios (máx. {max} por lote) · 1 aprobación en la billetera.",
+    bulkSummarySigned: "{n} destinatarios (máx. {max} por lote) · se requieren {n} firmas (1 por destinatario).",
+  },
   footer: {
     localOnly: "Herramienta solo local · No se conecta a la red principal",
   },
 
   error: {
     rejectedTitle: "Rechazado en la billetera",
-    rejectedBody: "La operación se canceló. Inténtelo de nuevo.",
+    rejectedBody: "La operación se canceló en su billetera. No se modificó ningún registro. Inténtelo de nuevo si lo necesita.",
     insufficientTitle: "Gas (TEST42) insuficiente",
     insufficientBody: "Esta billetera no tiene suficiente gas para enviar la transacción. Con el modo de solo firma, puede pedir al equipo operador que la envíe sin pagar gas.",
     switchToSigned: "Cambiar al modo de solo firma",
@@ -404,7 +461,7 @@ export const es = {
     networkTitle: "Falló la conexión",
     networkBody: "Compruebe su conexión de red e inténtelo de nuevo.",
     genericTitle: "Algo salió mal",
-    genericBody: "Inténtelo de nuevo. Si el problema continúa, comparta los detalles del error con el equipo operador.",
+    genericBody: "No se pudo determinar la causa. Inténtelo de nuevo y, si el problema continúa, comparta los detalles del error con el equipo operador.",
     resumeWalletMismatchTitle: "No se puede reanudar",
     resumeWalletMismatchBody: "La billetera que empezó a firmar ({signer}) es distinta de la billetera conectada ({current}). Vuelva a la billetera que empezó a firmar.",
     notConnected: "La billetera no está conectada.",

@@ -71,25 +71,9 @@ function topicAddress(topic: string): Address {
   return ("0x" + topic.slice(26)) as Address;
 }
 
-/** Blockscout (Etherscan 互換) API で Attested ログを取得。範囲制限なしで一括取得できる。 */
-export async function fetchAttestedLogsViaBlockscout(
-  recipient: Address,
-  apiUrl = BLOCKSCOUT_API_URL,
-): Promise<RawAttestedLog[]> {
-  const topic0 = "0x8bf46bf4cfd674fa735a3d63ec1c9ad4153f033c290341f3a588b75685141b35"; // keccak256("Attested(address,address,bytes32,bytes32)")
-  const params = new URLSearchParams({
-    module: "logs",
-    action: "getLogs",
-    fromBlock: EAS_DEPLOY_BLOCK.toString(),
-    toBlock: "latest",
-    address: EAS_ADDRESS,
-    topic0,
-    topic1: pad(recipient, { size: 32 }),
-    topic3: BADGE_SCHEMA_UID,
-    topic0_1_opr: "and",
-    topic1_3_opr: "and",
-    topic0_3_opr: "and",
-  });
+const ATTESTED_TOPIC0 = "0x8bf46bf4cfd674fa735a3d63ec1c9ad4153f033c290341f3a588b75685141b35"; // keccak256("Attested(address,address,bytes32,bytes32)")
+
+async function queryBlockscoutLogs(params: URLSearchParams, apiUrl = BLOCKSCOUT_API_URL): Promise<RawAttestedLog[]> {
   const res = await fetch(`${apiUrl}?${params.toString()}`);
   if (!res.ok) throw new Error(`Blockscout API HTTP ${res.status}`);
   const json = (await res.json()) as { status: string; message: string; result: unknown };
@@ -109,16 +93,55 @@ export async function fetchAttestedLogsViaBlockscout(
   });
 }
 
-/** RPC eth_getLogs を 10000 ブロックずつ分割して取得（テストネット RPC の範囲制限対策）。 */
-export async function fetchAttestedLogsViaRpc(
+/** Blockscout (Etherscan 互換) API で受取人の Attested ログを取得。範囲制限なしで一括取得できる。 */
+export async function fetchAttestedLogsViaBlockscout(
   recipient: Address,
+  apiUrl = BLOCKSCOUT_API_URL,
+): Promise<RawAttestedLog[]> {
+  const params = new URLSearchParams({
+    module: "logs",
+    action: "getLogs",
+    fromBlock: EAS_DEPLOY_BLOCK.toString(),
+    toBlock: "latest",
+    address: EAS_ADDRESS,
+    topic0: ATTESTED_TOPIC0,
+    topic1: pad(recipient, { size: 32 }),
+    topic3: BADGE_SCHEMA_UID,
+    topic0_1_opr: "and",
+    topic1_3_opr: "and",
+    topic0_3_opr: "and",
+  });
+  return queryBlockscoutLogs(params, apiUrl);
+}
+
+/** Blockscout API で発行者（直接発行 attester）の Attested ログを取得。 */
+export async function fetchIssuedLogsViaBlockscout(
+  attester: Address,
+  apiUrl = BLOCKSCOUT_API_URL,
+): Promise<RawAttestedLog[]> {
+  const params = new URLSearchParams({
+    module: "logs",
+    action: "getLogs",
+    fromBlock: EAS_DEPLOY_BLOCK.toString(),
+    toBlock: "latest",
+    address: EAS_ADDRESS,
+    topic0: ATTESTED_TOPIC0,
+    topic2: pad(attester, { size: 32 }),
+    topic3: BADGE_SCHEMA_UID,
+    topic0_2_opr: "and",
+    topic2_3_opr: "and",
+    topic0_3_opr: "and",
+  });
+  return queryBlockscoutLogs(params, apiUrl);
+}
+
+async function queryRpcLogsChunked(
+  args: { recipient?: Address; attester?: Address; schemaUID: Hex },
   client: PublicClient,
   fromBlock = EAS_DEPLOY_BLOCK,
 ): Promise<RawAttestedLog[]> {
   const latest = await client.getBlockNumber();
   const out: RawAttestedLog[] = [];
-  // テストネット RPC の制限は「最大 10000 ブロック」（to - from < 10000 でないとエラー）。
-  // 余裕をみて 1 チャンク 10000 ブロック（to = from + 9999）。
   const step = RPC_LOG_RANGE_LIMIT - 1n;
   for (let from = fromBlock; from <= latest; from += step + 1n) {
     let to = from + step;
@@ -126,7 +149,7 @@ export async function fetchAttestedLogsViaRpc(
     const logs = (await client.getLogs({
       address: EAS_ADDRESS,
       event: ATTESTED_EVENT,
-      args: { recipient, schemaUID: BADGE_SCHEMA_UID },
+      args,
       fromBlock: from,
       toBlock: to,
     })) as Log<bigint, number, false, typeof ATTESTED_EVENT>[];
@@ -143,43 +166,80 @@ export async function fetchAttestedLogsViaRpc(
   return out;
 }
 
+/** RPC eth_getLogs を 10000 ブロックずつ分割して取得（テストネット RPC の範囲制限対策）。 */
+export async function fetchAttestedLogsViaRpc(
+  recipient: Address,
+  client: PublicClient,
+  fromBlock = EAS_DEPLOY_BLOCK,
+): Promise<RawAttestedLog[]> {
+  return queryRpcLogsChunked({ recipient, schemaUID: BADGE_SCHEMA_UID }, client, fromBlock);
+}
+
+export async function fetchIssuedLogsViaRpc(
+  attester: Address,
+  client: PublicClient,
+  fromBlock = EAS_DEPLOY_BLOCK,
+): Promise<RawAttestedLog[]> {
+  return queryRpcLogsChunked({ attester, schemaUID: BADGE_SCHEMA_UID }, client, fromBlock);
+}
+
+async function fetchLogsWithFallback(
+  bsFn: () => Promise<RawAttestedLog[]>,
+  rpcFn: (fromBlock?: bigint) => Promise<RawAttestedLog[]>,
+  client: PublicClient,
+  prefer: LogSource = "blockscout",
+): Promise<{ logs: RawAttestedLog[]; source: LogSource; fallbackReason?: string }> {
+  if (prefer === "rpc") return { logs: await rpcFn(), source: "rpc" };
+  try {
+    const bs = await bsFn();
+    try {
+      const latest = await client.getBlockNumber();
+      const from = latest > RPC_LOG_RANGE_LIMIT - 1n ? latest - (RPC_LOG_RANGE_LIMIT - 1n) : 0n;
+      const recent = await rpcFn(from > EAS_DEPLOY_BLOCK ? from : EAS_DEPLOY_BLOCK);
+      const known = new Set(bs.map((l) => l.uid.toLowerCase()));
+      for (const l of recent) if (!known.has(l.uid.toLowerCase())) bs.push(l);
+    } catch {
+      /* 補完に失敗しても Blockscout の結果だけで続行 */
+    }
+    return { logs: bs, source: "blockscout" };
+  } catch (err) {
+    const logs = await rpcFn();
+    return { logs, source: "rpc", fallbackReason: (err as Error).message };
+  }
+}
+
 export async function fetchAttestedLogs(
   recipient: Address,
   client: PublicClient,
   prefer: LogSource = "blockscout",
 ): Promise<{ logs: RawAttestedLog[]; source: LogSource; fallbackReason?: string }> {
-  if (prefer === "rpc") return { logs: await fetchAttestedLogsViaRpc(recipient, client), source: "rpc" };
-  if (prefer === "blockscout") {
-    try {
-      const bs = await fetchAttestedLogsViaBlockscout(recipient);
-      // Blockscout のインデックスは数秒〜遅れることがあるため、直近 1 チャンク分は RPC で補完して UID で統合する。
-      try {
-        const latest = await client.getBlockNumber();
-        const from = latest > RPC_LOG_RANGE_LIMIT - 1n ? latest - (RPC_LOG_RANGE_LIMIT - 1n) : 0n;
-        const recent = await fetchAttestedLogsViaRpc(recipient, client, from > EAS_DEPLOY_BLOCK ? from : EAS_DEPLOY_BLOCK);
-        const known = new Set(bs.map((l) => l.uid.toLowerCase()));
-        for (const l of recent) if (!known.has(l.uid.toLowerCase())) bs.push(l);
-      } catch {
-        /* 補完に失敗しても Blockscout の結果だけで続行 */
-      }
-      return { logs: bs, source: "blockscout" };
-    } catch (err) {
-      const logs = await fetchAttestedLogsViaRpc(recipient, client);
-      return { logs, source: "rpc", fallbackReason: (err as Error).message };
-    }
-  }
-  return { logs: await fetchAttestedLogsViaRpc(recipient, client), source: "rpc" };
+  return fetchLogsWithFallback(
+    () => fetchAttestedLogsViaBlockscout(recipient),
+    (from) => fetchAttestedLogsViaRpc(recipient, client, from),
+    client,
+    prefer,
+  );
 }
 
-/** ログの UID から EAS.getAttestation を読み、バッジ情報に組み立てる。 */
-export async function loadBadges(
-  recipient: Address,
+export async function fetchIssuedLogs(
+  attester: Address,
   client: PublicClient,
   prefer: LogSource = "blockscout",
-  /** 現在時刻（Unix 秒）。省略時は端末時刻。テスト用。 */
+): Promise<{ logs: RawAttestedLog[]; source: LogSource; fallbackReason?: string }> {
+  return fetchLogsWithFallback(
+    () => fetchIssuedLogsViaBlockscout(attester),
+    (from) => fetchIssuedLogsViaRpc(attester, client, from),
+    client,
+    prefer,
+  );
+}
+
+async function hydrateBadgesFromLogs(
+  logs: RawAttestedLog[],
+  client: PublicClient,
+  match: (att: { recipient: Address; attester: Address }) => boolean,
   nowSecOverride?: number,
-): Promise<{ badges: Badge[]; source: LogSource; fallbackReason?: string }> {
-  const { logs, source, fallbackReason } = await fetchAttestedLogs(recipient, client, prefer);
+): Promise<Badge[]> {
   const now = BigInt(nowSecOverride ?? Math.floor(Date.now() / 1000));
   const seen = new Set<string>();
   const badges: Badge[] = [];
@@ -194,7 +254,7 @@ export async function loadBadges(
       args: [log.uid],
     });
     if (att.schema.toLowerCase() !== BADGE_SCHEMA_UID.toLowerCase()) continue;
-    if (att.recipient.toLowerCase() !== recipient.toLowerCase()) continue;
+    if (!match(att)) continue;
 
     const delegatedViaProxy = att.attester.toLowerCase() === EIP712_PROXY_ADDRESS.toLowerCase();
     let issuer = att.attester;
@@ -242,5 +302,40 @@ export async function loadBadges(
     });
   }
   badges.sort((a, b) => (a.time === b.time ? 0 : a.time > b.time ? -1 : 1));
+  return badges;
+}
+
+/** 受取人アドレスのログ UID から EAS.getAttestation を読み、バッジ情報に組み立てる。 */
+export async function loadBadges(
+  recipient: Address,
+  client: PublicClient,
+  prefer: LogSource = "blockscout",
+  /** 現在時刻（Unix 秒）。省略時は端末時刻。テスト用。 */
+  nowSecOverride?: number,
+): Promise<{ badges: Badge[]; source: LogSource; fallbackReason?: string }> {
+  const { logs, source, fallbackReason } = await fetchAttestedLogs(recipient, client, prefer);
+  const badges = await hydrateBadgesFromLogs(
+    logs,
+    client,
+    (att) => att.recipient.toLowerCase() === recipient.toLowerCase(),
+    nowSecOverride,
+  );
+  return { badges, source, fallbackReason };
+}
+
+/** 発行者アドレスの直接発行（attester）ログからバッジ情報に組み立てる。 */
+export async function loadIssuedBadges(
+  attester: Address,
+  client: PublicClient,
+  prefer: LogSource = "blockscout",
+  nowSecOverride?: number,
+): Promise<{ badges: Badge[]; source: LogSource; fallbackReason?: string }> {
+  const { logs, source, fallbackReason } = await fetchIssuedLogs(attester, client, prefer);
+  const badges = await hydrateBadgesFromLogs(
+    logs,
+    client,
+    (att) => att.attester.toLowerCase() === attester.toLowerCase(),
+    nowSecOverride,
+  );
   return { badges, source, fallbackReason };
 }

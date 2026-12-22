@@ -8,7 +8,8 @@ import type { Badge } from "./badges";
 import { formatEther, type Hex } from "viem";
 import type { BadgeStatus, ExpiryPreset } from "./expiry";
 import { AppError, type AppErrorCode } from "./errors";
-import { fmtTime, t, tp } from "./i18n";
+import { fmtShortDate, fmtTime, t, tp } from "./i18n";
+import { renderCertificateCard, shortUid } from "./cert";
 import type { BulkParse, BulkRow, RowErrorCode } from "./bulk";
 
 export { fmtTime };
@@ -295,42 +296,52 @@ function stateLine(b: Badge): string {
 }
 
 /** バッジ本文（イベント名・カテゴリ・説明）はオンチェーンの値なので翻訳しない。 */
-export function renderBadgeCard(b: Badge, ctx: { account: string | null }): string {
+export function renderBadgeCard(b: Badge, ctx: { account: string | null; pendingSignature?: boolean }): string {
   const d = b.data;
   const title = d ? d.eventName : t("card.undecodable");
-  const revokeBtn = canRevoke(b, ctx.account)
-    ? `<button class="btn small danger" type="button" data-revoke-open="${b.uid}" data-revoke-kind="${b.delegatedViaProxy ? "signed" : "direct"}" ${
-        b.delegatedViaProxy ? `data-revoke-sign="${b.uid}"` : `data-revoke-direct="${b.uid}"`
-      }>${esc(t("card.revokeButton"))}</button>`
-    : "";
+  const isZeroUid = /^0x0+$/.test(b.uid);
+  const revokeBtn =
+    !ctx.pendingSignature && canRevoke(b, ctx.account)
+      ? `<button class="btn small danger" type="button" data-revoke-open="${b.uid}" data-revoke-kind="${b.delegatedViaProxy ? "signed" : "direct"}" ${
+          b.delegatedViaProxy ? `data-revoke-sign="${b.uid}"` : `data-revoke-direct="${b.uid}"`
+        }>${esc(t("card.revokeButton"))}</button>`
+      : "";
   const exHref = b.txHash ? txUrl(b.txHash) : addressUrl(b.recipient);
+  const certHtml = renderCertificateCard({
+    kind: "issued",
+    eventName: title,
+    category: d ? d.category : "",
+    certNo: isZeroUid ? "LOCAL" : shortUid(b.uid),
+    recipient: b.recipient,
+    recipientTitle: b.recipient,
+    issuedDate: fmtShortDate(b.time),
+    status: b.status,
+  });
   return `
     <article class="badge-card" data-uid="${b.uid}" data-badge-status="${b.status}">
-      <div class="badge-head">
-        <div>${d ? `<span class="badge-cat" lang="">${esc(d.category)}</span>` : ""}<p class="badge-title" lang="">${esc(title)}</p></div>
-        ${renderStatusBadge(b.status)}
+      ${certHtml}
+      <div class="badge-below">
+        ${ctx.pendingSignature ? `<p class="badge-pending-note">${icon("i-clock")}${esc(t("home.issuedPendingTag"))}</p>` : ""}
+        ${d && d.description ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
+        <p class="badge-state-line">${stateLine(b)}</p>
+        <div class="badge-foot">
+          <a class="btn small" href="${esc(exHref)}" target="_blank" rel="noopener noreferrer">${esc(t("card.viewOnExplorer"))}${icon("i-ext")}</a>
+          <span class="spacer"></span>
+          ${revokeBtn}
+        </div>
+        <details class="tech"><summary>${esc(t("card.techSummary"))}</summary><div class="body">
+          <dl class="kv">
+            ${isZeroUid ? "" : `<dt>${esc(t("card.uid"))}</dt><dd class="mono">${b.uid}</dd>`}
+            ${b.txHash ? `<dt>${esc(t("card.issueTx"))}</dt><dd class="mono">${link(txUrl(b.txHash), b.txHash)}</dd>` : ""}
+            <dt>${esc(t("card.recipient"))}</dt><dd class="mono">${esc(b.recipient)}</dd>
+            <dt>${esc(t("card.issuer"))}</dt><dd>${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd>
+            <dt>${esc(t("card.issuedAt"))}</dt><dd>${esc(fmtTime(b.time))}</dd>
+            <dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>
+            ${b.revocationTime !== 0n ? `<dt>${esc(t("card.revokedAt"))}</dt><dd>${esc(fmtTime(b.revocationTime))}</dd>` : ""}
+            <dt>${esc(t("card.statusLabel"))}</dt><dd>${b.status}${b.revocable ? "" : " (revocable=false)"}</dd>
+            ${d ? "" : `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>`}
+          </dl></div></details>
       </div>
-      ${d ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
-      <p class="badge-state-line">${stateLine(b)}</p>
-      <dl class="badge-meta">
-        <div><dt>${esc(t("card.issuedAt"))}</dt><dd>${esc(fmtTime(b.time))}</dd></div>
-        <div><dt>${esc(t("card.issuer"))}</dt><dd>${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd></div>
-      </dl>
-      <div class="badge-foot">
-        <a class="btn small" href="${esc(exHref)}" target="_blank" rel="noopener noreferrer">${esc(t("card.viewOnExplorer"))}${icon("i-ext")}</a>
-        <span class="spacer"></span>
-        ${revokeBtn}
-      </div>
-      <details class="tech"><summary>${esc(t("card.techSummary"))}</summary><div class="body">
-        <dl class="kv">
-          <dt>${esc(t("card.uid"))}</dt><dd class="mono">${b.uid}</dd>
-          ${b.txHash ? `<dt>${esc(t("card.issueTx"))}</dt><dd class="mono">${link(txUrl(b.txHash), b.txHash)}</dd>` : ""}
-          <dt>${esc(t("card.recipient"))}</dt><dd class="mono">${esc(b.recipient)}</dd>
-          <dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>
-          ${b.revocationTime !== 0n ? `<dt>${esc(t("card.revokedAt"))}</dt><dd>${esc(fmtTime(b.revocationTime))}</dd>` : ""}
-          <dt>${esc(t("card.statusLabel"))}</dt><dd>${b.status}${b.revocable ? "" : " (revocable=false)"}</dd>
-          ${d ? "" : `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>`}
-        </dl></div></details>
     </article>`;
 }
 
