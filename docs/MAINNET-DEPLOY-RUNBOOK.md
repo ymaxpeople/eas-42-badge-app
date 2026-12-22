@@ -125,9 +125,38 @@ Trezor の場合は `--ledger` を `--trezor` に置き換える。
 - `--interactive` は端末で秘密鍵の入力を求める方式。**画面共有中や履歴が残る環境では使わない**。使う場合も自分の PC の端末にだけ入力し、ファイルには保存しない。
 - 暗号化 keystore（`cast wallet import <名前> --interactive` で作成）を `--account <名前>` で使う方法もある。
 
-### 方法 B: ブラウザの MetaMask で操作したい場合
+### 方法 B: ブラウザの MetaMask でクリックして署名する（CLI 署名を使わない場合の推奨手順）
 
-CLI を使わず MetaMask 上でクリックして進めたい場合は、**ローカルだけで動くデプロイ用ページ**（127.0.0.1 でのみ配信、6 つのトランザクションを順番に MetaMask へ提示し、各 tx の確定後に次を出す）を次の作業として用意できる。希望があれば知らせてほしい。
+ローカル専用のデプロイ UI を使う。ページは自分の PC の `127.0.0.1` でのみ配信され、外部には公開されない。署名は MetaMask の中だけで行われ、秘密鍵・シードフレーズを入力・共有することはない。
+
+1. `contracts/` で `forge build` を実行する（成果物が無いとページが `forge build` を案内する）。
+2. リポジトリ直下で起動する:
+
+   ```bash
+   npm run deploy:mainnet-ui
+   # ポートを変える場合: PORT=4300 npm run deploy:mainnet-ui
+   ```
+
+3. MetaMask 拡張機能のあるブラウザで **http://127.0.0.1:4242/** を開く。
+4. 「MetaMask に接続」を押す。ネットワークが 42 Chain メインネット（421018）でなければ「42 Chain メインネットに切り替え／追加」を押す（追加時の RPC は `https://evm.infinitedrive.xyz`、エクスプローラーは `https://scan.infinitedrive.xyz`、通貨記号 42）。
+5. 接続アカウント・残高・nonce を確認する。残高が 0.15 42 未満、または開始時の nonce が 0 以外なら警告が出る。
+6. ステップ 1〜6 を上から順に「MetaMask で署名・送信」→ MetaMask で内容を確認して承認する。各ステップの確定後に、アドレスまたはスキーマ UID とエクスプローラーへのリンクが表示される。
+   - ステップ 6 では承認済みパラメータ（最低寄付 0.01 42、1 日予算 0.05 42、Tier 0.01 / 0.1 / 1 42、期限上限 3600 秒、データ上限 1024 バイト、ガス単価上限 20 gwei、baseFee 倍率 2、1 tx 払い戻し上限 0.02 42）が画面に表示される。
+7. 6 ステップ完了後、「結果 JSON をダウンロード（mainnet-deploy-result.json）」を押し、ダウンロードしたファイルをリポジトリ直下に置いて、画面に表示される検証コマンドを実行する（「5. デプロイ後の検証」）。
+
+   ```bash
+   npx tsx scripts/verify-mainnet-deploy.ts --file mainnet-deploy-result.json
+   ```
+
+再開と復旧:
+
+- 進捗（アドレス・スキーマ UID・tx hash・送信済みで未確定の tx）はブラウザの localStorage に保存される。再読み込みしても消えず、未確定の tx は再読み込み後に自動で確認される。
+- ブラウザを変えた場合などは、各ステップの「手動で入力して再開」から、デプロイ済みアドレスまたはスキーマ UID を入力できる。アドレスにコードが無い場合や、スキーマ UID が想定値と違う場合は保存しない。
+- 「進捗をリセット」で保存内容を消去できる（オンチェーンの状態は変わらない）。
+- 進捗を保存したアカウントと別のアカウントを接続すると、送信ボタンが無効になる。
+- 使い終わったら、起動した端末で Ctrl+C を押してサーバーを止める。
+
+この UI は、メインネットをフォークしたローカル anvil（chainId 421018）上で、MetaMask の代わりにモックプロバイダを使ったブラウザ E2E（`npm run test:deploy-ui-e2e`）で 6 tx すべてを実行し、出力 JSON を検証 CLI にかけて 41/41 PASS を確認済み（2026-12-23 JST）。実際の MetaMask 拡張機能での操作は未確認。
 
 ### 途中で失敗した場合
 
@@ -193,3 +222,5 @@ JSON ファイルでも指定できる（`--file mainnet-deploy.json`、キー�
 | `contracts/script/DeployMainnet.s.sol` | 6 tx デプロイスクリプト（事前・事後検証つき） |
 | `scripts/verify-mainnet-deploy.ts` / `scripts/verifyMainnetDeployCore.ts` | 読み取り専用の検証 CLI とロジック |
 | `tests/verify-mainnet-deploy.test.ts` | 検証ロジックの単体テスト（モック RPC） |
+| `tools/mainnet-deploy/` | ローカル専用 MetaMask デプロイ UI（`server.ts`、`public/`、`deployPlan.ts`、`artifactLoader.ts`、フォーク E2E `e2e-anvil-fork.ts`）。本番ビルドには含まれない |
+| `tests/mainnet-deploy-ui.test.ts` | デプロイ UI の計画・成果物読み込み・結果 JSON の単体テスト |

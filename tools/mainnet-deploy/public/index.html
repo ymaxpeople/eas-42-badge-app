@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Phase B メインネットデプロイ（ローカル専用・MetaMask）</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/vendor/viem.js"></script>
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <h1>Phase B: 42 Chain メインネット デプロイ</h1>
+      <p class="sub">ローカル専用ツール（127.0.0.1）・MetaMask で 6 トランザクションを順番に署名します</p>
+    </header>
+
+    <main>
+      <section class="card warn-card" aria-labelledby="safety-h">
+        <h2 id="safety-h">安全のための確認</h2>
+        <ul>
+          <li>対象は <strong>42 Chain メインネット（chainId 421018）</strong> です。テストネット（421018001）ではありません。</li>
+          <li>署名は MetaMask の中だけで行われます。このページやサーバーが秘密鍵・シードフレーズを扱うことはなく、入力を求めることもありません。</li>
+          <li>メインネット専用に新しく作ったアカウント（推奨残高 0.3〜0.5 42）を使ってください。</li>
+          <li>各ステップの送信前に、MetaMask に表示される内容を確認してから承認してください。</li>
+        </ul>
+      </section>
+
+      <section class="card" id="artifacts-card" aria-labelledby="artifacts-h">
+        <h2 id="artifacts-h">1. ビルド成果物</h2>
+        <p id="artifacts-status" class="status">確認中…</p>
+        <ul id="artifacts-list" class="kv"></ul>
+      </section>
+
+      <section class="card" aria-labelledby="wallet-h">
+        <h2 id="wallet-h">2. ウォレットとネットワーク</h2>
+        <div class="row">
+          <button id="btn-connect" class="primary" type="button">MetaMask に接続</button>
+          <button id="btn-switch" type="button" hidden>42 Chain メインネットに切り替え／追加</button>
+        </div>
+        <dl class="kv" id="wallet-info">
+          <dt>接続アカウント</dt><dd id="w-address">未接続</dd>
+          <dt>ネットワーク</dt><dd id="w-chain">—</dd>
+          <dt>残高</dt><dd id="w-balance">—</dd>
+          <dt>nonce（送信済み件数）</dt><dd id="w-nonce">—</dd>
+        </dl>
+        <div id="wallet-warnings" class="warnings" aria-live="polite"></div>
+      </section>
+
+      <section class="card" aria-labelledby="steps-h">
+        <h2 id="steps-h">3. 6 ステップのデプロイ</h2>
+        <p class="note">上から順番に実行します。途中でページを再読み込みしても進捗は保存されます（このブラウザの localStorage）。</p>
+        <div id="predicted" class="note"></div>
+        <ol id="steps" class="steps"></ol>
+        <div class="row">
+          <button id="btn-reset" type="button" class="danger">進捗をリセット</button>
+        </div>
+      </section>
+
+      <section class="card" id="export-card" aria-labelledby="export-h">
+        <h2 id="export-h">4. 検証用の出力</h2>
+        <p id="export-status" class="note">6 ステップがすべて完了すると、結果 JSON をダウンロードできます。</p>
+        <div class="row">
+          <button id="btn-download" class="primary" type="button" disabled>結果 JSON をダウンロード（mainnet-deploy-result.json）</button>
+        </div>
+        <p class="note">検証コマンド（リポジトリ直下で実行・読み取り専用）:</p>
+        <div class="row">
+          <code id="verify-cmd" class="cmd"></code>
+          <button id="btn-copy-cmd" type="button">コピー</button>
+        </div>
+        <pre id="result-preview" class="preview" hidden></pre>
+      </section>
+
+      <p id="global-msg" class="status" role="status" aria-live="polite"></p>
+    </main>
+
+    <footer class="foot">
+      <p>このページはローカル（127.0.0.1）でのみ配信されます。本番アプリのビルドには含まれません。</p>
+    </footer>
+  </body>
+</html>
