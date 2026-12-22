@@ -100,6 +100,9 @@ export const en = {
     actionConnectSigned: "Connect wallet and sign",
     actionSwitchDirect: "Switch to the testnet and issue",
     actionSwitchSigned: "Switch to the testnet and sign",
+    actionPool: "Sign and send via gas subsidy",
+    actionConnectPool: "Connect wallet and sign",
+    actionSwitchPool: "Switch to the testnet and sign",
   },
 
   expiry: {
@@ -319,6 +322,7 @@ export const en = {
     directCountBody: "{n} badges are issued in a single transaction. A gas fee (TEST42) is required.",
     actionDirect: "Issue {n} badges at once",
     actionSigned: "Sign {n} times and create the request data",
+    actionPool: "Sign {n} times and send via gas subsidy",
     actionNone: "Issue in bulk",
     reasonNoRows: "Enter at least one address.",
     reasonHasErrors: "Fix the rows with errors to continue.",
@@ -386,6 +390,7 @@ export const en = {
     recipients: "{n} people",
     noExpiry: "None",
     notConnected: "Not connected",
+    eventPlaceholder: "Event name",
   },
 
   home: {
@@ -436,6 +441,7 @@ export const en = {
     title: "Before you submit",
     payerDirect: "Gas fee is paid by the issuer.",
     payerSigned: "No gas fee required (submitted by the operator).",
+    payerPool: "No gas fee for you (signature only). Gas is reimbursed from the donation pool to whichever relayer submits it.",
     estimate: "Estimated gas fee: ~{fee} TEST42",
     estimateUnavailable: "Estimated gas fee: could not estimate",
     estimateLoading: "Estimated gas fee: estimating…",
@@ -443,6 +449,7 @@ export const en = {
     noTransfer: "No token transfer amount (this records an attestation).",
     onFailDirect: "If it fails, no badge record is created (gas may still be consumed).",
     onFailSigned: "Signing alone does not complete issuance. If it fails, no record is created.",
+    onFailPool: "Signing alone does not complete issuance. Issuance completes when a relayer submits it before the deadline. If it is not submitted or fails, no record is created.",
     bulkSummaryDirect: "{n} recipients (max {max} per batch) · 1 wallet approval.",
     bulkSummarySigned: "{n} recipients (max {max} per batch) · {n} signatures required (1 per recipient).",
   },
@@ -519,6 +526,8 @@ export const en = {
     deadlineUntil: "Signature valid until {time} JST",
     remainingTime: "{mm} min {ss} sec left",
     signHumanSummary: "Signature to issue '{eventName}' to {addr}. Cannot be submitted after {time} JST.",
+    revokeSignHumanSummary: "Signature to revoke the badge '{eventName}' (recipient {addr} / No. {uid}). Cannot be submitted after {time} JST.",
+    bytesOverAction: "Data size exceeds the limit (1,024 bytes). Shorten the text, or switch to direct issuance and pay the gas yourself.",
     pendingRelayNote: "Once a relayer submits this signature, it will be recorded on-chain. It will not appear on the explorer until confirmed.",
     notRelayed: "Not sent yet. There may be no relayer, or the gas subsidy may no longer be available.",
     expired: "The signature has expired. The badge has not been issued.",
@@ -574,6 +583,7 @@ export const en = {
     insufficientTitle: "Not enough gas (TEST42)",
     insufficientBody: "This wallet does not have enough gas to send the transaction. With the signature-only mode, you can ask the operator to submit it without paying gas.",
     insufficientFaucet: "You can get testnet TEST42 from a community faucet such as https://testnet-faucet.xenia88.xyz/ (not part of the official documentation).",
+    insufficientBodyDonate: "This wallet does not have enough TEST42 for the donation plus gas. Reduce the donation amount, or get TEST42 and try again.",
     switchToSigned: "Switch to signature-only mode",
     alreadyRevokedTitle: "Already revoked",
     alreadyRevokedBody: "The list has been refreshed.",

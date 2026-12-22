@@ -494,6 +494,15 @@ dialog.modal::backdrop { background: var(--overlay); }
 .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 20px 16px; font-size: var(--fs-sm); }
 .modal-body .notice { margin: 12px 0; }
 .modal-foot { flex: none; display: flex; flex-direction: column-reverse; gap: 8px; padding: 14px 20px 20px; border-top: 1px solid var(--line2); }
+/* 取り消し確認モーダル（380px 幅）: 縦の余白を詰めて、最下部の署名内容の要約まで見えるようにする */
+#dlg-revoke .modal-head { padding-top: 16px; }
+#dlg-revoke .modal-body { padding: 10px 20px 14px; }
+#dlg-revoke .modal-body .notice { margin: 8px 0; }
+#dlg-revoke .modal-body .field { margin-top: 8px !important; }
+#dlg-revoke .modal-body .field .hint { margin-top: 4px !important; }
+#dlg-revoke .modal-body > .hint { margin-top: 6px; margin-bottom: 6px; }
+#dlg-revoke .pool-banner, #dlg-revoke [data-pool-banner] { margin-top: 6px; margin-bottom: 6px; }
+#dlg-revoke .modal-foot { padding: 10px 20px 14px; }
 .modal-foot .btn { width: 100%; min-height: 44px; }
 .target-box { padding: 10px 12px; border-radius: 12px; background: var(--card-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 @media (max-width: 640px) {
@@ -757,6 +766,19 @@ h2, .sec-h, .home-title, .step-h {
 .cert-wrap {
   position: relative;
   padding-bottom: 5px; /* 下エッジ 3px + 接地の影 5px の空間 */
+}
+/* 結果パネル（リレイ待ち等）など padding 付きの狭い入れ物でも右端にはみ出さない */
+[data-result] .cert-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+[data-result] .cert-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .cert-card {
   position: relative;

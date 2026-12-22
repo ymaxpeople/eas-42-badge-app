@@ -82,6 +82,8 @@ import {
   type BulkResultModel,
   renderDeadlineSelect,
   renderErrorNotice,
+  issueActionKeys,
+  poolByteLimitBlock,
   renderExpiryField,
   renderField,
   renderModeSelect,
@@ -781,12 +783,14 @@ async function runFeeEstimate() {
 
 /** 実行前の手数料・負担・失敗時挙動の事前表示（設計書 5.3）。 */
 function renderPreSubmit(): string {
-  const signed = state.mode === "B" || state.mode === "P";
+  const pool = state.mode === "P";
+  const signed = state.mode === "B" || pool;
   const bulk = state.rcpt === "bulk";
   const bp = bulk ? bulkParse() : null;
   const bn = bp?.valid.length ?? 0;
-  const payer = signed ? t("presubmit.payerSigned") : t("presubmit.payerDirect");
-  const fail = signed ? t("presubmit.onFailSigned") : t("presubmit.onFailDirect");
+  // 無料枠（寄付プール経由・mode P）は「運営が送信」ではなく、誰でもリレイヤーが送信し寄付プールから払い戻される
+  const payer = pool ? t("presubmit.payerPool") : signed ? t("presubmit.payerSigned") : t("presubmit.payerDirect");
+  const fail = pool ? t("presubmit.onFailPool") : signed ? t("presubmit.onFailSigned") : t("presubmit.onFailDirect");
   const bulkLine = bulk && bn > 0 ? `<li>${esc(t(signed ? "presubmit.bulkSummarySigned" : "presubmit.bulkSummaryDirect", { n: bn, max: bulkMax() }))}</li>` : "";
   const estLine = signed ? "" : `<li id="presubmit-est" data-estimate="${presubmitEstimateState()}">${esc(presubmitEstimateText())}</li>`;
   return `<div class="presubmit" data-presubmit role="note">
@@ -835,22 +839,33 @@ function updatePreview() {
 }
 
 function issueAction(): { label: string; disabled: boolean; reason: string; busy: boolean } {
-  const signed = state.mode === "B";
+  // mode B（運営へ依頼）と mode P（寄付プール無料枠）はどちらも「署名」系の操作。P は無料枠用のラベルを使う
   const bulk = state.rcpt === "bulk";
   const bp = bulk ? bulkParse() : null;
   const bn = bp?.valid.length ?? 0;
-  const verb = bulk ? (bn > 0 ? t(signed ? "bulk.actionSigned" : "bulk.actionDirect", { n: bn }) : t("bulk.actionNone")) : t(signed ? "issue.actionSigned" : "issue.actionDirect");
+  const keys = issueActionKeys(state.mode);
+  const verb = bulk ? (bn > 0 ? t(keys.bulk, { n: bn }) : t("bulk.actionNone")) : t(keys.single);
+  const connectKey = keys.connect;
+  const switchKey = keys.switchNet;
   if (state.issue.busy) return { label: t("issue.actionBusy"), disabled: true, reason: "", busy: true };
   // 中断中（ロック中）は、下の「続きから署名する」／「最初からやり直す」だけを使う（このボタンで新規に始めると署名済みが消えるため）
   if (bulkLocked()) return { label: verb, disabled: true, reason: t("bulk.lockedActionHint"), busy: false };
   if (!hasProvider()) return { label: t("issue.actionNoWallet"), disabled: true, reason: t("issue.reasonNoWallet"), busy: false };
   if (state.schemaOk === false) return { label: verb, disabled: true, reason: t("issue.reasonSchemaStopped"), busy: false };
   let label = verb;
-  if (!state.account) label = t(signed ? "issue.actionConnectSigned" : "issue.actionConnectDirect");
-  else if (wrongNetwork()) label = t(signed ? "issue.actionSwitchSigned" : "issue.actionSwitchDirect");
+  if (!state.account) label = t(connectKey);
+  else if (wrongNetwork()) label = t(switchKey);
   if (bp && bp.rows.length === 0) return { label, disabled: true, reason: t("bulk.reasonNoRows"), busy: false };
   if (bp && bp.batchError) return { label, disabled: true, reason: t(bp.batchError === "tooMany" ? "bulk.batchTooMany" : "bulk.reasonHasErrors", { n: bn, max: bulkMax() }), busy: false };
   if (!state.issue.ack) return { label, disabled: true, reason: t("issue.ackRequiredHint"), busy: false };
+  // 無料枠（mode P）はコントラクトの data 上限 1,024 バイトを超えると拒否されるため、署名前に止める
+  {
+    const f = bulkLocked()
+      ? { eventName: state.bulk.session!.badge.eventName, category: state.bulk.session!.badge.category, description: state.bulk.session!.badge.description }
+      : issueForm;
+    const block = poolByteLimitBlock(state.mode, evaluateBadgeByteCount(f));
+    if (block) return { label, disabled: true, reason: block.reason, busy: false };
+  }
   return { label, disabled: false, reason: "", busy: false };
 }
 
@@ -1743,7 +1758,7 @@ function confirmHtml(b: Badge): string {
       ${feeInfo}
       <p class="hint">${esc(t("pool.revokeFailNoOp"))}</p>
       ${zeroGas ? `<p class="hint">${esc(t("revoke.zeroGasHint"))}</p>` : ""}
-      ${signed && !selfPayFallback ? renderPoolDeadlineSelect("sel-deadline-r") : ""}
+      ${signed && !selfPayFallback ? renderPoolDeadlineSelect("sel-deadline-r", { kind: "revoke", badge: b }) : ""}
     </div>
     <div class="modal-foot">
       <button class="btn" type="button" autofocus id="btn-revoke-cancel">${esc(t("common.cancel"))}</button>
@@ -2446,11 +2461,31 @@ async function refreshPoolStatus() {
   if (tech) tech.outerHTML = renderTech();
 }
 
-function renderPoolDeadlineSelect(id = "sel-pool-deadline"): string {
+/**
+ * プール経由の署名期限選択＋署名内容の人が読める要約。
+ * 発行タブ（kind: "issue"）は入力中の issueForm を、取り消しモーダル（kind: "revoke"）は対象バッジだけを参照する
+ * （取り消しモーダルに発行タブの古い入力値や発行文言を出さない）。
+ */
+function renderPoolDeadlineSelect(
+  id = "sel-pool-deadline",
+  ctx: { kind: "issue" } | { kind: "revoke"; badge: Badge } = { kind: "issue" },
+): string {
   const est = formatJstHHMM(nowSec() + state.poolDeadlineSec);
   const mins = Math.round(state.poolDeadlineSec / 60);
-  const rcpt = issueForm.recipient.trim() || "0x…";
-  const evt = issueForm.eventName.trim() || t("preview.eventPlaceholder");
+  let summary: string;
+  if (ctx.kind === "revoke") {
+    const b = ctx.badge;
+    summary = t("pool.revokeSignHumanSummary", {
+      addr: short(b.recipient),
+      eventName: b.data?.eventName ?? t("card.undecodable"),
+      uid: shortUid(b.uid),
+      time: est,
+    });
+  } else {
+    const rcpt = issueForm.recipient.trim() || "0x…";
+    const evt = issueForm.eventName.trim() || t("preview.eventPlaceholder");
+    summary = t("pool.signHumanSummary", { addr: short(rcpt), eventName: evt, time: est });
+  }
   return `<div class="field" style="margin-top:12px">
     <label for="${id}">${esc(t("pool.deadlineLabel"))}</label>
     <select id="${id}" data-pool-deadline>
@@ -2458,7 +2493,7 @@ function renderPoolDeadlineSelect(id = "sel-pool-deadline"): string {
       <option value="3600" ${state.poolDeadlineSec === 3600 ? "selected" : ""}>${esc(t("pool.deadline60m"))}</option>
     </select>
     <div class="field-msg"><span class="msg">${esc(t("pool.deadlineRelative", { mm: mins, time: est }))}</span></div>
-    <p class="hint" style="margin-top:6px">${esc(t("pool.signHumanSummary", { addr: short(rcpt), eventName: evt, time: est }))}</p>
+    <p class="hint" style="margin-top:6px" data-sign-summary="${ctx.kind}">${esc(summary)}</p>
   </div>`;
 }
 
@@ -2614,7 +2649,8 @@ function renderDonateOut(out: DonateOut | null): string {
     );
   }
   if (out.kind === "error") {
-    return renderErrorNotice(out.err);
+    // 寄付画面では「署名モードに切り替える」案内・ボタンを出さない（署名モードは寄付とは無関係）
+    return renderErrorNotice(out.err, { allowSwitchMode: false, context: "donate" });
   }
   const issuedBadge: Badge = {
     uid: out.uid,

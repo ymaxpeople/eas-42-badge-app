@@ -104,6 +104,9 @@ export const es = {
     actionConnectSigned: "Conectar la billetera y firmar",
     actionSwitchDirect: "Cambiar a la red de pruebas y emitir",
     actionSwitchSigned: "Cambiar a la red de pruebas y firmar",
+    actionPool: "Firmar y enviar con subsidio de gas",
+    actionConnectPool: "Conectar la billetera y firmar",
+    actionSwitchPool: "Cambiar a la red de pruebas y firmar",
   },
 
   expiry: {
@@ -323,6 +326,7 @@ export const es = {
     directCountBody: "{n} insignias se emiten en una sola transacción. Se necesita tarifa de gas (TEST42).",
     actionDirect: "Emitir {n} insignias a la vez",
     actionSigned: "Firmar {n} veces y crear los datos de solicitud",
+    actionPool: "Firmar {n} veces y enviar con subsidio de gas",
     actionNone: "Emitir en lote",
     reasonNoRows: "Introduzca al menos una dirección.",
     reasonHasErrors: "Corrija las filas con errores para continuar.",
@@ -390,6 +394,7 @@ export const es = {
     recipients: "{n} personas",
     noExpiry: "Sin caducidad",
     notConnected: "Sin conectar",
+    eventPlaceholder: "Nombre del evento",
   },
 
   home: {
@@ -440,6 +445,7 @@ export const es = {
     title: "Antes de enviar",
     payerDirect: "El emisor paga la tarifa de gas.",
     payerSigned: "Sin tarifa de gas (el equipo operador envía la transacción).",
+    payerPool: "No pagas gas (solo firmas). El gas se reembolsa desde el fondo de donaciones a cualquier relayer que lo envíe.",
     estimate: "Tarifa de gas estimada: ~{fee} TEST42",
     estimateUnavailable: "Tarifa de gas estimada: no se pudo estimar",
     estimateLoading: "Gas estimado: calculando…",
@@ -447,6 +453,7 @@ export const es = {
     noTransfer: "No se transfiere dinero ni tokens (es una operación de registro).",
     onFailDirect: "Si falla, no se crea ningún registro (puede consumirse gas).",
     onFailSigned: "Firmar por sí solo no completa la emisión. Si falla, no se crea ningún registro.",
+    onFailPool: "Firmar por sí solo no completa la emisión. La emisión se completa cuando un relayer la envía antes del plazo. Si no se envía o falla, no se crea ningún registro.",
     bulkSummaryDirect: "{n} destinatarios (máx. {max} por lote) · 1 aprobación en la billetera.",
     bulkSummarySigned: "{n} destinatarios (máx. {max} por lote) · se requieren {n} firmas (1 por destinatario).",
   },
@@ -523,6 +530,8 @@ export const es = {
     deadlineUntil: "Firma válida hasta las {time} JST",
     remainingTime: "Quedan {mm} min {ss} s",
     signHumanSummary: "Firma para emitir «{eventName}» a {addr}. No podrá enviarse después de las {time} JST.",
+    revokeSignHumanSummary: "Firma para revocar la insignia «{eventName}» (destinatario {addr} / N.º {uid}). No podrá enviarse después de las {time} JST.",
+    bytesOverAction: "El tamaño de datos supera el límite (1,024 bytes). Reduce el texto o cambia a la emisión directa y paga el gas tú mismo.",
     pendingRelayNote: "Cuando un relayer la envíe, se registrará en la cadena. No aparecerá en el explorador hasta confirmarse.",
     notRelayed: "Aún no se ha enviado. Puede que no haya ningún relayer o que el subsidio de gas ya no esté disponible.",
     expired: "La firma ha caducado. La insignia no se ha emitido.",
@@ -578,6 +587,7 @@ export const es = {
     insufficientTitle: "Gas (TEST42) insuficiente",
     insufficientBody: "Esta billetera no tiene suficiente gas para enviar la transacción. Con el modo de solo firma, puede pedir al equipo operador que la envíe sin pagar gas.",
     insufficientFaucet: "Puede obtener TEST42 de la red de pruebas en un faucet comunitario como https://testnet-faucet.xenia88.xyz/ (fuera de la documentación oficial).",
+    insufficientBodyDonate: "Esta billetera no tiene suficiente TEST42 para la donación más el gas. Reduce el importe de la donación u obtén TEST42 e inténtalo de nuevo.",
     switchToSigned: "Cambiar al modo de solo firma",
     alreadyRevokedTitle: "Ya está revocada",
     alreadyRevokedBody: "Se actualizó la lista.",

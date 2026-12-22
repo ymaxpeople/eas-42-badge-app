@@ -105,6 +105,9 @@ export const ja = {
     actionConnectSigned: "ウォレットを接続して署名する",
     actionSwitchDirect: "テストネットに切り替えて発行する",
     actionSwitchSigned: "テストネットに切り替えて署名する",
+    actionPool: "署名して無料枠で送信する",
+    actionConnectPool: "ウォレットを接続して署名する",
+    actionSwitchPool: "テストネットに切り替えて署名する",
   },
 
   expiry: {
@@ -324,6 +327,7 @@ export const ja = {
     directCountBody: "{n} 件が 1 つのトランザクションで発行されます。ガス代（TEST42）が必要です。",
     actionDirect: "{n} 件をまとめて発行する",
     actionSigned: "{n} 回署名して依頼データを作る",
+    actionPool: "{n} 回署名して無料枠で送信する",
     actionNone: "まとめて発行する",
     reasonNoRows: "アドレスを入力してください。",
     reasonHasErrors: "エラーの行を直すと押せます。",
@@ -391,6 +395,7 @@ export const ja = {
     recipients: "{n} 人",
     noExpiry: "期限なし",
     notConnected: "未接続",
+    eventPlaceholder: "イベント名",
   },
 
   home: {
@@ -441,6 +446,7 @@ export const ja = {
     title: "実行前の確認",
     payerDirect: "ガス代は発行者が負担します。",
     payerSigned: "ガス代は不要です（運営が送信します）。",
+    payerPool: "ガス代はかかりません（署名のみ）。ガス代は寄付プールから、送信したリレイヤーに払い戻されます。",
     estimate: "ガス代の見込み: 約 {fee} TEST42",
     estimateUnavailable: "ガス代の見込み: 見積もれませんでした",
     estimateLoading: "ガス代の見込み: 見積もり中…",
@@ -448,6 +454,7 @@ export const ja = {
     noTransfer: "送金額は発生しません（記録の操作です）。",
     onFailDirect: "失敗した場合、記録は作られません（ガス代がかかる場合があります）。",
     onFailSigned: "署名しただけでは発行は完了しません。失敗した場合、記録は作られません。",
+    onFailPool: "署名だけでは発行は完了しません。期限内にリレイヤーが送信すると発行が完了します。送信されない場合や失敗した場合、記録は作られません。",
     bulkSummaryDirect: "対象 {n} 件（1 回の上限 {max} 件）・ウォレット承認は 1 回です。",
     bulkSummarySigned: "対象 {n} 件（1 回の上限 {max} 件）・署名は受取人ごとに {n} 回必要です。",
   },
@@ -524,6 +531,8 @@ export const ja = {
     deadlineUntil: "署名の有効期限: {time} JST まで",
     remainingTime: "残り {mm} 分 {ss} 秒",
     signHumanSummary: "受取人 {addr} に「{eventName}」のバッジを発行するための署名です。{time} JST を過ぎると送信できません。",
+    revokeSignHumanSummary: "「{eventName}」（受取人 {addr} ／ No. {uid}）のバッジを取り消すための署名です。{time} JST を過ぎると送信できません。",
+    bytesOverAction: "データ量が上限（1,024 バイト）を超えています。文字を減らすか、「ウォレットで直接発行」に切り替えて自分でガス代を払って発行してください。",
     pendingRelayNote: "リレイヤーが送信するとブロックチェーンに記録されます。確定まではエクスプローラーに表示されません。",
     notRelayed: "まだ送信されていません。リレイヤーがいないか、無料枠が使えなくなった可能性があります。",
     expired: "署名の有効期限が切れました。バッジは発行されていません。",
@@ -579,6 +588,7 @@ export const ja = {
     insufficientTitle: "ガス代（TEST42）が足りません",
     insufficientBody: "このウォレットには送信に必要なガス代がありません。署名モードなら、ガス代なしで運営に送信を依頼できます。",
     insufficientFaucet: "テストネット用の TEST42 は、コミュニティの Faucet（https://testnet-faucet.xenia88.xyz/ ・公式ドキュメント外）などで入手できます。",
+    insufficientBodyDonate: "このウォレットには寄付とガス代の合計に必要な TEST42 が足りません。寄付額を減らすか、TEST42 を入手してからもう一度お試しください。",
     switchToSigned: "署名モードに切り替える",
     alreadyRevokedTitle: "すでに取り消し済みです",
     alreadyRevokedBody: "一覧を更新しました。",

@@ -103,6 +103,9 @@ export const zhCN = {
     actionConnectSigned: "连接钱包并签名",
     actionSwitchDirect: "切换到测试网并签发",
     actionSwitchSigned: "切换到测试网并签名",
+    actionPool: "签名并通过 Gas 补贴发送",
+    actionConnectPool: "连接钱包并签名",
+    actionSwitchPool: "切换到测试网并签名",
   },
 
   expiry: {
@@ -322,6 +325,7 @@ export const zhCN = {
     directCountBody: "将在同一笔交易中签发 {n} 枚徽章，需要 Gas 费（TEST42）。",
     actionDirect: "批量签发 {n} 枚",
     actionSigned: "签名 {n} 次并生成委托数据",
+    actionPool: "签名 {n} 次并通过 Gas 补贴发送",
     actionNone: "批量签发",
     reasonNoRows: "请输入地址。",
     reasonHasErrors: "修正错误行后即可操作。",
@@ -389,6 +393,7 @@ export const zhCN = {
     recipients: "{n} 人",
     noExpiry: "无期限",
     notConnected: "未连接",
+    eventPlaceholder: "活动名称",
   },
 
   home: {
@@ -439,6 +444,7 @@ export const zhCN = {
     title: "提交前确认",
     payerDirect: "Gas 费由签发者承担。",
     payerSigned: "无需 Gas 费（由运营方代为提交）。",
+    payerPool: "您无需支付 Gas 费（仅需签名）。Gas 费将从捐赠池返还给提交交易的中继者。",
     estimate: "预计 Gas 费：约 {fee} TEST42",
     estimateUnavailable: "预计 Gas 费：暂时无法估算",
     estimateLoading: "预计 Gas 费：估算中…",
@@ -446,6 +452,7 @@ export const zhCN = {
     noTransfer: "不涉及转账金额（仅为链上记录操作）。",
     onFailDirect: "若操作失败，不会生成徽章记录（仍可能消耗 Gas 费）。",
     onFailSigned: "仅签名不会完成签发。若失败，不会生成任何记录。",
+    onFailPool: "仅签名不会完成签发。中继者在有效期内提交后，签发才会完成。若未提交或失败，则不会生成任何记录。",
     bulkSummaryDirect: "共 {n} 位接收者（单次上限 {max} 人）· 钱包确认 1 次。",
     bulkSummarySigned: "共 {n} 位接收者（单次上限 {max} 人）· 需逐一签名 {n} 次。",
   },
@@ -523,6 +530,8 @@ export const zhCN = {
     deadlineUntil: "签名有效期至 {time} JST",
     remainingTime: "剩余 {mm} 分 {ss} 秒",
     signHumanSummary: "为接收方 {addr} 签发「{eventName}」徽章的签名。超过 {time} JST 将无法发送。",
+    revokeSignHumanSummary: "用于撤销徽章「{eventName}」（接收者 {addr} ／ No. {uid}）的签名。超过 {time} JST 将无法发送。",
+    bytesOverAction: "数据量超出上限（1,024 字节）。请减少文字，或切换为直接签发并自行支付 Gas 费。",
     pendingRelayNote: "中继者发送后将记录到区块链。确认前不会在区块浏览器中显示。",
     notRelayed: "尚未发送。可能没有中继者，或 Gas 补贴已不可用。",
     expired: "签名已过期。徽章尚未签发。",
@@ -578,6 +587,7 @@ export const zhCN = {
     insufficientTitle: "Gas 费（TEST42）不足",
     insufficientBody: "当前钱包的 Gas 费不足以提交交易。使用仅签名模式可免 Gas 费委托运营方提交。",
     insufficientFaucet: "测试网 TEST42 可通过社区水龙头（如 https://testnet-faucet.xenia88.xyz/，非官方文档内容）等渠道获取。",
+    insufficientBodyDonate: "当前钱包的 TEST42 不足以支付捐赠金额与 Gas 费。请减少捐赠金额，或获取 TEST42 后重试。",
     switchToSigned: "切换为仅签名模式",
     alreadyRevokedTitle: "该徽章已被撤销",
     alreadyRevokedBody: "列表已更新。",

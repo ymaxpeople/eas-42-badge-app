@@ -133,10 +133,15 @@ export function friendlyError(err: unknown): FriendlyError {
   }
 }
 
-export function renderErrorNotice(err: unknown): string {
+export function renderErrorNotice(err: unknown, opts: { allowSwitchMode?: boolean; context?: "donate" } = {}): string {
   const f = friendlyError(err);
+  const allowSwitch = opts.allowSwitchMode !== false;
+  // 寄付画面の残高不足は、署名モードの案内を含まない寄付専用の説明にする
+  const body = opts.context === "donate" && f.code === "insufficient-funds" ? t("error.insufficientBodyDonate") : f.body;
   const action =
-    f.action === "switch-mode"
+    f.action === "switch-mode" && !allowSwitch
+      ? ""
+      : f.action === "switch-mode"
       ? `<br><button class="btn small" type="button" data-action="switch-mode">${esc(t("error.switchToSigned"))}</button>`
       : f.action === "switch-network"
         ? `<br><button class="btn small danger" type="button" data-action="switch-network">${esc(t("banner.switchNetwork"))}</button>`
@@ -144,7 +149,7 @@ export function renderErrorNotice(err: unknown): string {
   return renderNotice(
     "danger",
     f.title,
-    `${esc(f.body)}${f.code === "insufficient-funds" ? `<br>${esc(t("error.insufficientFaucet"))}` : ""}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
+    `${esc(body)}${f.code === "insufficient-funds" ? `<br>${esc(t("error.insufficientFaucet"))}` : ""}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
     `data-error="true" data-error-code="${f.code}"`,
   );
 }
@@ -615,4 +620,28 @@ export function renderByteCounter(st: ByteCountStatus, directMode: boolean): str
     <p class="byte-counter-main" aria-live="polite">${st.level === "over" ? icon("i-warn") : ""}${esc(msg)}</p>
     <p class="hint">${esc(hint)}</p>
   </div>`;
+}
+
+// ---------------------------------------------------------------- Phase A レビュー修正: 発行ボタン（CTA）のラベルキーと無料枠のバイト上限ガード
+
+export type IssueMode = "A" | "P" | "B";
+
+/**
+ * 発行ボタンのラベルに使う辞書キー。
+ * mode B（署名して運営に依頼）と mode P（署名して寄付プールの無料枠で送信）はどちらも署名系だが、P は無料枠用の文言を使う。
+ */
+export function issueActionKeys(mode: IssueMode): { single: string; bulk: string; connect: string; switchNet: string } {
+  if (mode === "P") {
+    return { single: "issue.actionPool", bulk: "bulk.actionPool", connect: "issue.actionConnectPool", switchNet: "issue.actionSwitchPool" };
+  }
+  if (mode === "B") {
+    return { single: "issue.actionSigned", bulk: "bulk.actionSigned", connect: "issue.actionConnectSigned", switchNet: "issue.actionSwitchSigned" };
+  }
+  return { single: "issue.actionDirect", bulk: "bulk.actionDirect", connect: "issue.actionConnectDirect", switchNet: "issue.actionSwitchDirect" };
+}
+
+/** 無料枠（mode P）で data が 1,024 バイトを超えるときは、署名前にボタンを無効にして理由を返す。それ以外は null。 */
+export function poolByteLimitBlock(mode: IssueMode, bytes: Pick<ByteCountStatus, "level">): { disabled: true; reason: string } | null {
+  if (mode === "P" && bytes.level === "over") return { disabled: true, reason: t("pool.bytesOverAction") };
+  return null;
 }
