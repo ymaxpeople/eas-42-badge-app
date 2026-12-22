@@ -494,6 +494,15 @@ dialog.modal::backdrop { background: var(--overlay); }
 .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 20px 16px; font-size: var(--fs-sm); }
 .modal-body .notice { margin: 12px 0; }
 .modal-foot { flex: none; display: flex; flex-direction: column-reverse; gap: 8px; padding: 14px 20px 20px; border-top: 1px solid var(--line2); }
+/* 取り消し確認モーダル（380px 幅）: 縦の余白を詰めて、最下部の署名内容の要約まで見えるようにする */
+#dlg-revoke .modal-head { padding-top: 16px; }
+#dlg-revoke .modal-body { padding: 10px 20px 14px; }
+#dlg-revoke .modal-body .notice { margin: 8px 0; }
+#dlg-revoke .modal-body .field { margin-top: 8px !important; }
+#dlg-revoke .modal-body .field .hint { margin-top: 4px !important; }
+#dlg-revoke .modal-body > .hint { margin-top: 6px; margin-bottom: 6px; }
+#dlg-revoke .pool-banner, #dlg-revoke [data-pool-banner] { margin-top: 6px; margin-bottom: 6px; }
+#dlg-revoke .modal-foot { padding: 10px 20px 14px; }
 .modal-foot .btn { width: 100%; min-height: 44px; }
 .target-box { padding: 10px 12px; border-radius: 12px; background: var(--card-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 @media (max-width: 640px) {
@@ -757,6 +766,19 @@ h2, .sec-h, .home-title, .step-h {
 .cert-wrap {
   position: relative;
   padding-bottom: 5px; /* 下エッジ 3px + 接地の影 5px の空間 */
+}
+/* 結果パネル（リレイ待ち等）など padding 付きの狭い入れ物でも右端にはみ出さない */
+[data-result] .cert-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+[data-result] .cert-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .cert-card {
   position: relative;
@@ -1046,4 +1068,332 @@ h2, .sec-h, .home-title, .step-h {
   .cert-title--sm { font-size: 14px; }
   .cert-title--xs { font-size: 12.5px; }
   .lang-switch label span { padding: 6px 9px; font-size: 11px; }
+}
+
+
+/* ================================================================
+ * Phase A: 4項目ナビ・寄付画面・サポーターカード・無料枠・ミュート・識別帯
+ * ================================================================ */
+
+/* メインネット識別帯（将来切替用トークン） */
+.env-banner--mainnet {
+  background: var(--env-main-bg);
+  color: var(--env-main-ink);
+  border-bottom: none;
+}
+
+/* 4項目ナビの 380px 収まりとタップ領域（折り返し許可、横スクロールなし） */
+.tabs {
+  flex-wrap: wrap;
+}
+.tabs .tab {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+@media (max-width: 480px) {
+  .tabs {
+    gap: 6px 14px;
+  }
+}
+
+/* ホームの寄付導線 */
+.home-donate-hint {
+  margin-top: 14px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.home-donate-hint a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* サポーターカードの複数タグ行・カード直下行 */
+.cert-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.badge-supporter-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-size: 0.92rem;
+  color: var(--ink);
+  margin: 0 0 8px;
+}
+.badge-nonrevocable {
+  font-size: 0.78rem;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.tag--muted {
+  background: var(--bg-subtle, var(--surface));
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+/* モード選択（3択対応） */
+.mode-group--3 {
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+}
+.mode--disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.mode-reason {
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+  color: var(--warn-ink);
+}
+
+/* 無料枠ステータス帯 */
+.pool-banner {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 0 0 16px;
+  background: var(--surface);
+}
+.pool-banner--ok {
+  border-color: var(--ok);
+}
+.pool-banner--warn {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border-color: var(--warn-ink);
+}
+.pool-banner--neutral,
+.pool-banner--loading {
+  color: var(--muted);
+}
+.pool-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.94rem;
+}
+.pool-banner-sub {
+  margin: 6px 0 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.pool-banner--warn .pool-banner-sub {
+  color: var(--warn-ink);
+}
+.pool-banner-sub--warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn-ink);
+}
+.inline-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* バイト数カウンター */
+.byte-counter {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.88rem;
+}
+.byte-counter--warn {
+  border-color: var(--warn-ink);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+.byte-counter--over {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.byte-counter-main {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.byte-counter .hint {
+  margin: 4px 0 0;
+}
+
+/* リレイ待ち・フォールバック */
+.relay-wait-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 10px 0;
+  font-size: 0.9rem;
+}
+.relay-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* 寄付画面 (#/donate) — 罫線区切り、カードの中のカードなし */
+.donate-section {
+  padding: 18px 0;
+  border-top: 1px solid var(--line);
+}
+.donate-section:first-of-type {
+  border-top: none;
+  padding-top: 4px;
+}
+.donate-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 10px;
+  border: none;
+  padding: 0;
+  margin: 10px 0 0;
+}
+.donate-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  min-height: 44px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.donate-preset:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+.donate-preset:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.donate-preset-amt {
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+.donate-preset-tier {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.donate-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  max-width: 280px;
+}
+.donate-custom-row input {
+  flex: 1;
+  min-width: 0;
+}
+.donate-unit {
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.donate-tier-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+.donate-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+.donate-preview-wrap {
+  max-width: 420px;
+  margin-top: 10px;
+}
+.donate-preconfirm {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.92rem;
+}
+.donate-direct-warn {
+  margin-top: 10px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+/* 端末内ミュート */
+.mute-bar {
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: 0.9rem;
+}
+.mute-list-wrap {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.mute-toast {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 0.9rem;
+}
+.mute-toast-note {
+  width: 100%;
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* キーボードフォーカス可視化（寄付画面・ダイアログ共通） */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.nav-bar {
+  flex-wrap: wrap;
+}
+.nav-bar .nav-item {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+@media (max-width: 480px) {
+  .nav-bar {
+    gap: 6px 14px;
+  }
 }

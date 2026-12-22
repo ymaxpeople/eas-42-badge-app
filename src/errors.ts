@@ -16,6 +16,15 @@ export type AppErrorCode =
   | "accounts-rejected"
   | "switch-failed"
   | "bulk-resume-wallet-mismatch"
+  | "deadline-expired"
+  | "deadline-too-far"
+  | "daily-budget-exhausted"
+  | "data-too-long"
+  | "schema-not-allowed"
+  | "pool-balance-insufficient"
+  | "reimbursement-failed"
+  | "donation-below-min"
+  | "direct-transfer-not-allowed"
   | "unknown";
 
 export class AppError extends Error {

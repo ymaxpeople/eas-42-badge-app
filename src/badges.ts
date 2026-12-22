@@ -11,6 +11,7 @@ import {
 } from "viem";
 import {
   BADGE_SCHEMA_UID,
+  SUPPORTER_SCHEMA_UID,
   BLOCKSCOUT_API_URL,
   EAS_ADDRESS,
   EAS_DEPLOY_BLOCK,
@@ -21,6 +22,7 @@ import {
 } from "./chain";
 import { easAbi, proxyAbi } from "./abi";
 import { decodeBadgeData, type BadgeData } from "./schema";
+import { decodeSupporterData, type SupporterBadgeData } from "./pool";
 import { badgeStatus, type BadgeStatus } from "./expiry";
 
 export const ATTESTED_EVENT = parseAbiItem(
@@ -45,6 +47,8 @@ export type Badge = {
   status: BadgeStatus;
   revocable: boolean;
   refUID: Hex;
+  badgeType?: "event" | "supporter";
+  supporter?: SupporterBadgeData | null;
   data: BadgeData | null;
   rawData: Hex;
   txHash: Hex | null;
@@ -98,20 +102,25 @@ export async function fetchAttestedLogsViaBlockscout(
   recipient: Address,
   apiUrl = BLOCKSCOUT_API_URL,
 ): Promise<RawAttestedLog[]> {
-  const params = new URLSearchParams({
-    module: "logs",
-    action: "getLogs",
-    fromBlock: EAS_DEPLOY_BLOCK.toString(),
-    toBlock: "latest",
-    address: EAS_ADDRESS,
-    topic0: ATTESTED_TOPIC0,
-    topic1: pad(recipient, { size: 32 }),
-    topic3: BADGE_SCHEMA_UID,
-    topic0_1_opr: "and",
-    topic1_3_opr: "and",
-    topic0_3_opr: "and",
-  });
-  return queryBlockscoutLogs(params, apiUrl);
+  const mk = (schemaUid: Hex) =>
+    new URLSearchParams({
+      module: "logs",
+      action: "getLogs",
+      fromBlock: EAS_DEPLOY_BLOCK.toString(),
+      toBlock: "latest",
+      address: EAS_ADDRESS,
+      topic0: ATTESTED_TOPIC0,
+      topic1: pad(recipient, { size: 32 }),
+      topic3: schemaUid,
+      topic0_1_opr: "and",
+      topic1_3_opr: "and",
+      topic0_3_opr: "and",
+    });
+  const [eventLogs, supporterLogs] = await Promise.all([
+    queryBlockscoutLogs(mk(BADGE_SCHEMA_UID), apiUrl),
+    queryBlockscoutLogs(mk(SUPPORTER_SCHEMA_UID), apiUrl).catch(() => [] as RawAttestedLog[]),
+  ]);
+  return [...eventLogs, ...supporterLogs];
 }
 
 /** Blockscout API で発行者（直接発行 attester）の Attested ログを取得。 */
@@ -172,7 +181,13 @@ export async function fetchAttestedLogsViaRpc(
   client: PublicClient,
   fromBlock = EAS_DEPLOY_BLOCK,
 ): Promise<RawAttestedLog[]> {
-  return queryRpcLogsChunked({ recipient, schemaUID: BADGE_SCHEMA_UID }, client, fromBlock);
+  const [eventLogs, supporterLogs] = await Promise.all([
+    queryRpcLogsChunked({ recipient, schemaUID: BADGE_SCHEMA_UID }, client, fromBlock),
+    queryRpcLogsChunked({ recipient, schemaUID: SUPPORTER_SCHEMA_UID }, client, fromBlock).catch(
+      () => [] as RawAttestedLog[],
+    ),
+  ]);
+  return [...eventLogs, ...supporterLogs];
 }
 
 export async function fetchIssuedLogsViaRpc(
@@ -253,7 +268,10 @@ async function hydrateBadgesFromLogs(
       functionName: "getAttestation",
       args: [log.uid],
     });
-    if (att.schema.toLowerCase() !== BADGE_SCHEMA_UID.toLowerCase()) continue;
+    const schemaLower = att.schema.toLowerCase();
+    const isSupporter = schemaLower === SUPPORTER_SCHEMA_UID.toLowerCase();
+    const isEvent = schemaLower === BADGE_SCHEMA_UID.toLowerCase();
+    if (!isEvent && !isSupporter) continue;
     if (!match(att)) continue;
 
     const delegatedViaProxy = att.attester.toLowerCase() === EIP712_PROXY_ADDRESS.toLowerCase();
@@ -273,10 +291,19 @@ async function hydrateBadgesFromLogs(
     }
 
     let data: BadgeData | null = null;
-    try {
-      data = decodeBadgeData(att.data);
-    } catch {
-      data = null;
+    let supporter: SupporterBadgeData | null = null;
+    if (isSupporter) {
+      try {
+        supporter = decodeSupporterData(att.data);
+      } catch {
+        supporter = null;
+      }
+    } else {
+      try {
+        data = decodeBadgeData(att.data);
+      } catch {
+        data = null;
+      }
     }
     const status = badgeStatus(att, now);
     const revoked = status === "revoked";
@@ -295,6 +322,8 @@ async function hydrateBadgesFromLogs(
       status,
       revocable: att.revocable,
       refUID: att.refUID,
+      badgeType: isSupporter ? "supporter" : "event",
+      supporter,
       data,
       rawData: att.data,
       txHash: log.txHash,
