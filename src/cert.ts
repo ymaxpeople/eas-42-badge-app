@@ -1,10 +1,12 @@
 /**
  * 案A「静謐な証明書・ギャラリー型」バッジカード。
- * ホームの見本カード、発行画面のプレビュー、確認・ホームの一覧で共通の見た目にそろえる。
+ * ホームの見本カード、発行画面・寄付画面のプレビュー、確認・ホームの一覧で共通の見た目にそろえる。
  *  - 比率: 1.586:1（名刺比率）、角丸 10px
  *  - 外周: 金 #C9A85A 1.2px + 内側 7px/11px の二重枠
  *  - 厚み: 下エッジ 3px (#0C1426) + 接地の影 5px (rgba(5,8,15,0.35))
  *  - 3層構造: 上部（発行元／分類・テストネット）、中央（円形紋章シール＋イベント名＋検証番号）、下部（受取人・発行日・状態）
+ *  - サポーターバッジ差分（設計書 第3章）:
+ *    種別ラベル「サポーター」、ティアタグ、紋章外周の目盛りをティア本数（1〜3本）の太い目盛りへ置換（発光なし）。
  */
 import { fmtShortDate, t } from "./i18n";
 import type { BadgeStatus } from "./expiry";
@@ -35,7 +37,7 @@ function titleSizeClass(title: string): string {
   return "";
 }
 
-/** 幾何学的な線だけで描く円形紋章シール（金の円2本＋目盛り8本＋見出し書体の 42）。 */
+/** 通常バッジの円形紋章シール（金の円2本＋目盛り8本＋見出し書体の 42）。 */
 const EMBLEM_SVG = `<svg class="cert-seal" viewBox="0 0 64 64" aria-hidden="true">
   <circle cx="32" cy="32" r="29" fill="none" stroke="currentColor" stroke-width="1.2"/>
   <circle cx="32" cy="32" r="23.5" fill="none" stroke="currentColor" stroke-width="0.7" opacity="0.68"/>
@@ -52,11 +54,36 @@ const EMBLEM_SVG = `<svg class="cert-seal" viewBox="0 0 64 64" aria-hidden="true
   <text x="32" y="38.5" text-anchor="middle" class="cert-seal-num">42</text>
 </svg>`;
 
+/**
+ * サポーターバッジの円形紋章シール（設計書 3.3）。
+ * 同じ円2本＋「42」を維持し、外周の目盛りをティア本数（1〜3本）の太い目盛りに置き換える。
+ * 想定外の tier（0 や 4 以上）の場合は目盛りを描かない。塗り・発光・影なし。
+ */
+export function supporterEmblemSvg(tier?: number): string {
+  let ticks = "";
+  if (tier === 1) {
+    ticks = `<line x1="32" y1="0.6" x2="32" y2="5.4"/>`;
+  } else if (tier === 2) {
+    ticks = `<line x1="32" y1="0.6" x2="32" y2="5.4"/><line x1="32" y1="58.6" x2="32" y2="63.4"/>`;
+  } else if (tier === 3) {
+    // 120° 間隔: 上 (0°), 右下 (120°), 左下 (240°)
+    ticks = `<line x1="32" y1="0.6" x2="32" y2="5.4"/><line x1="59.2" y1="47.7" x2="55.0" y2="45.3"/><line x1="4.8" y1="47.7" x2="9.0" y2="45.3"/>`;
+  }
+  return `<svg class="cert-seal cert-seal--supporter" data-supporter-tier="${tier ?? 0}" viewBox="0 0 64 64" aria-hidden="true">
+  <circle cx="32" cy="32" r="29" fill="none" stroke="currentColor" stroke-width="1.2"/>
+  <circle cx="32" cy="32" r="23.5" fill="none" stroke="currentColor" stroke-width="0.7" opacity="0.68"/>
+  ${ticks ? `<g stroke="currentColor" stroke-width="2.2" stroke-linecap="round">${ticks}</g>` : ""}
+  <text x="32" y="38.5" text-anchor="middle" class="cert-seal-num">42</text>
+</svg>`;
+}
+
 /** カードの状態表示。オンチェーンの BadgeStatus に加え、署名済み・送信待ち（pending）と発行前プレビュー（preview）を持つ。 */
 export type CertStatus = BadgeStatus | "pending" | "preview";
 
 export type CertCardModel = {
   kind: "issued" | "sample" | "preview";
+  badgeType?: "event" | "supporter";
+  supporterTier?: number;
   eventName: string;
   category: string;
   /** 検証番号欄に表示する文字列（例: "0xf263…f3c" / "SAMPLE-0001" / "PREVIEW"） */
@@ -76,27 +103,35 @@ export type CertCardModel = {
 
 export function renderCertificateCard(m: CertCardModel): string {
   const pv = m.previewAttrs;
-  const tagText = m.kind === "sample" ? t("cert.sample") : m.kind === "preview" ? t("cert.preview") : "";
+  const isSupporter = m.badgeType === "supporter";
+  const tags: string[] = [];
+  if (m.kind === "sample") tags.push(t("cert.sample"));
+  if (m.kind === "preview") tags.push(t("cert.preview"));
+  if (isSupporter && m.supporterTier !== undefined) {
+    tags.push(t("supporter.tier", { n: m.supporterTier }));
+  }
   const statusLabel = t(`status.${m.status}`);
   const catAttr = pv ? ` data-pv="category" data-empty="${pv.categoryEmpty ? "true" : "false"}"` : "";
   const evtAttr = pv ? ` data-pv="event" data-empty="${pv.eventEmpty ? "true" : "false"}"` : "";
   const rcptAttr = pv ? ` data-pv="recipient"` : "";
   const dateAttr = pv ? ` data-pv="expiration"` : "";
+  const titleCls = `cert-title${titleSizeClass(m.eventName)}`;
+  const rcptValue = pv ? pv.recipientLabel : certShortAddr(m.recipient);
   const dateLabel = pv ? t("preview.expiration") : t("cert.issuedDate");
   const dateValue = pv ? pv.expirationLabel : m.issuedDate;
-  const rcptValue = pv ? pv.recipientLabel : certShortAddr(m.recipient);
-  const titleCls = `cert-title${titleSizeClass(m.eventName)}`;
+  const emblem = isSupporter ? supporterEmblemSvg(m.supporterTier) : EMBLEM_SVG;
+  const typeAttr = isSupporter ? ` data-cert-type="supporter"` : ` data-cert-type="event"`;
 
-  return `<div class="cert-wrap" data-cert-kind="${m.kind}">
-    <div class="cert-card">
+  return `<div class="cert-wrap" data-cert-kind="${m.kind}"${typeAttr}>
+    <div class="cert-card${isSupporter ? " cert-card--supporter" : ""}">
       <div class="cert-top">
         <span class="cert-brand">${escHtml(t("cert.brand"))}</span>
         <span class="cert-top-right"><span class="cert-cat" lang=""${catAttr}>${escHtml(m.category)}</span><span class="cert-dot" aria-hidden="true">·</span><span class="cert-net">${escHtml(t("cert.testnet"))}</span></span>
       </div>
       <div class="cert-mid">
-        ${EMBLEM_SVG}
+        ${emblem}
         <div class="cert-main">
-          ${tagText ? `<span class="cert-tag">${escHtml(tagText)}</span>` : ""}
+          ${tags.length ? `<div class="cert-tags">${tags.map((tg) => `<span class="cert-tag">${escHtml(tg)}</span>`).join("")}</div>` : ""}
           <p class="${titleCls}" lang=""${evtAttr}>${escHtml(m.eventName)}</p>
           <p class="cert-no mono">No. ${escHtml(m.certNo)}</p>
         </div>

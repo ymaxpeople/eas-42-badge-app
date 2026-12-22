@@ -1,14 +1,19 @@
 import "./style.css";
-import { formatEther, getAddress, isAddress, type Address, type Hex, type PublicClient, type WalletClient } from "viem";
+import { decodeEventLog, formatEther, getAddress, isAddress, zeroHash, type Address, type Hex, type PublicClient, type WalletClient } from "viem";
 import {
   BADGE_SCHEMA_STRING,
   BADGE_SCHEMA_UID,
   EAS_ADDRESS,
   EIP712_PROXY_ADDRESS,
   EXPLORER_URL,
-  addressUrl,
+  NATIVE_SYMBOL,
+  OWNERLESS_POOL_ADDRESS,
   SCHEMA_REGISTRY_ADDRESS,
+  SUPPORTER_SCHEMA_STRING,
+  SUPPORTER_SCHEMA_UID,
   TESTNET_CHAIN_ID,
+  addressUrl,
+  testnetChain,
   txUrl,
 } from "./chain";
 import { easAbi, proxyAbi, schemaRegistryAbi } from "./abi";
@@ -33,12 +38,30 @@ import {
 import { buildResultsCsv, CSV_BOM, extractAttestedUids, maxBatchFor, parseBulkInput, type BulkParse } from "./bulk";
 import { MIN_EXPIRY_MARGIN_SEC, expiryInputFromPreset, parseExpiration, type ExpiryErrorCode, type ExpiryPreset } from "./expiry";
 import { AppError } from "./errors";
-import { applyDocumentLang, fmtTime, isLang, onLangChange, renderLangSwitcher, setLang, t, tp, type Lang } from "./i18n";
+import { applyDocumentLang, fmtShortDate, fmtTime, isLang, onLangChange, renderLangSwitcher, setLang, t, tp, type Lang } from "./i18n";
 import { applyTheme, renderThemeSwitch, type Theme } from "./theme";
 import { previewExpiry, renderBadgePreview, type PreviewModel } from "./preview";
 import { readProxyDomain } from "./proxyDomain";
 import { loadBadges, loadIssuedBadges, makePublicClient, type Badge } from "./badges";
-import { renderCertSkeleton, renderSampleCertificateCard } from "./cert";
+import { renderCertSkeleton, renderCertificateCard, renderSampleCertificateCard, shortUid } from "./cert";
+import { muteBadge, partitionMutedBadges, readMutedBadges, unmuteBadge } from "./mute";
+import {
+  classifyPoolAvailability,
+  DEFAULT_DONATION_PRESET,
+  DONATION_PRESETS,
+  evaluateBadgeByteCount,
+  fetchDonorStats,
+  fetchPoolStatus,
+  formatJstDateTime,
+  formatJstHHMM,
+  formatTokenAmount,
+  nextTierDelta,
+  OWNERLESS_POOL_ABI,
+  parseDonationInput,
+  POOL_PARAMS,
+  relayGasLimitWithHeadroom,
+  type PoolState,
+} from "./pool";
 import { mergeIssuedBadges, readIssuedHistory, recordIssuedBadge, type IssuedBadgeItem } from "./history";
 import {
   classifyError,
@@ -62,7 +85,9 @@ import {
   renderExpiryField,
   renderField,
   renderModeSelect,
+  renderByteCounter,
   renderNotice,
+  renderPoolStatusBanner,
   renderTxProgress,
   renderWalletStatus,
   short,
@@ -92,7 +117,30 @@ type SignedModel = {
   expirationTime?: bigint;
   targetName?: string;
   targetUid?: Hex;
+  viaPool?: boolean;
+  signedAtSec?: number;
+  timedOut?: boolean;
+  expired?: boolean;
+  badgeData?: BadgeData;
+  relayedConfirmed?: { uid: Hex; txHash: Hex; confirmedAtSec: number };
 };
+
+type DonateOut =
+  | { kind: "signing" }
+  | { kind: "submitted"; txHash: Hex }
+  | {
+      kind: "confirmed";
+      txHash: Hex;
+      uid: Hex;
+      amountWei: bigint;
+      tier: number;
+      donationCount: number;
+      cumulativeWei: bigint;
+      gasFeeWei: bigint;
+      confirmedAtSec: number;
+      donor: Address;
+    }
+  | { kind: "error"; err: unknown };
 
 /** まとめて発行の途中経過（署名の再開に使う）。署名はウォレットで 1 件ずつ行い、完了分をここに溜める。 */
 type BulkSession = {
@@ -135,8 +183,24 @@ const state = {
   connectError: null as ConnectError | null,
   balance: null as bigint | null,
   modeTouched: false,
-  tab: (location.hash.startsWith("#/view") ? "view" : location.hash.startsWith("#/issue") ? "issue" : "home") as "home" | "issue" | "view",
-  mode: "A" as "A" | "B",
+  tab: (location.hash.startsWith("#/view") ? "view" : location.hash.startsWith("#/issue") ? "issue" : location.hash.startsWith("#/donate") ? "donate" : "home") as "home" | "issue" | "view" | "donate",
+  mode: "A" as "A" | "P" | "B",
+  poolDeadlineSec: POOL_PARAMS.defaultDeadlineWindowSec as number,
+  pool: { availability: "loading" } as PoolState,
+  donate: {
+    preset: DEFAULT_DONATION_PRESET as "0.01" | "0.1" | "1" | "custom",
+    custom: "",
+    gasFee: null as bigint | null,
+    busy: false,
+    donorCount: 0,
+    donorCumulativeWei: 0n,
+    out: null as DonateOut | null,
+  },
+  mute: {
+    uids: readMutedBadges(),
+    showList: false,
+    toast: null as { uid: string; persisted: boolean } | null,
+  },
   proxyDomain: null as ProxyDomain | null,
   schemaOk: null as boolean | null,
   schemaText: null as string | null,
@@ -216,7 +280,7 @@ function renderBanners(): string {
       renderNotice(
         "danger",
         t("banner.wrongNetworkTitle", { chainId: state.walletChainId ?? "" }),
-        `${esc(t("banner.wrongNetworkBody"))}<br><button class="btn small danger" type="button" data-action="switch-network">${esc(t("banner.switchNetwork"))}</button>`,
+        `${esc(t("techPool.wrongNetworkIds", { current: state.walletChainId ?? "?", expected: TESTNET_CHAIN_ID }))}<br><button class="btn small danger" type="button" data-action="switch-network">${esc(t("banner.switchNetwork"))}</button>`,
         `id="wrongnet"`,
       ),
     );
@@ -252,6 +316,28 @@ function renderTech(): string {
       <dt>${esc(t("tech.domain"))}</dt><dd class="mono" id="domain-info">${
         pd ? `name="${esc(pd.name)}", version="${esc(pd.version)}", chainId=${pd.chainId}, verifyingContract=${esc(pd.verifyingContract)}` : esc(t("tech.loading"))
       }</dd>
+      <dt>${esc(t("techPool.poolV1"))}</dt><dd>${renderAddress(OWNERLESS_POOL_ADDRESS, { full: true })} ／ ${link(addressUrl(OWNERLESS_POOL_ADDRESS), t("tech.explorer"))}</dd>
+      <dt>${esc(t("techPool.poolBalance"))}</dt><dd id="tech-pool-balance">${
+        state.pool.availability === "loading"
+          ? esc(t("tech.loading"))
+          : state.pool.availability === "error" || !state.pool.status
+            ? esc(t("techPool.loadFailed"))
+            : esc(`${formatTokenAmount(state.pool.status.balanceWei)} ${NATIVE_SYMBOL}`)
+      }</dd>
+      <dt>${esc(t("techPool.poolDailySpent"))}</dt><dd id="tech-pool-daily">${
+        state.pool.availability === "loading"
+          ? esc(t("tech.loading"))
+          : state.pool.availability === "error" || !state.pool.status
+            ? esc(t("techPool.loadFailed"))
+            : esc(t("techPool.poolDailyValue", {
+                spent: formatTokenAmount(state.pool.status.spentTodayWei),
+                budget: formatTokenAmount(state.pool.status.budgetWei),
+                unit: NATIVE_SYMBOL,
+              }))
+      }</dd>
+      <dt>${esc(t("techPool.supporterSchemaUid"))}</dt><dd class="mono">${SUPPORTER_SCHEMA_UID}</dd>
+      <dt>${esc(t("techPool.supporterSchema"))}</dt><dd class="mono">${esc(SUPPORTER_SCHEMA_STRING)}</dd>
+      <dt>${esc(t("techPool.poolParams"))}</dt><dd>${esc(t("techPool.poolParamsValue", { unit: NATIVE_SYMBOL }))}</dd>
       <dt>${esc(t("tech.source"))}</dt><dd id="view-source">${esc(viewSourceText())}</dd>
     </dl></div></details>`;
 }
@@ -261,7 +347,7 @@ function render(focusId?: string) {
   readIssueForm();
   if ($("v-address")) state.view.address = fieldVal("v-address");
   if ($("home-address")) state.home.searchAddr = fieldVal("home-address");
-  const navBtn = (id: "home" | "issue" | "view", labelKey: string) =>
+  const navBtn = (id: "home" | "issue" | "view" | "donate", labelKey: string) =>
     `<button class="nav-item" type="button" id="tab-${id}" data-tab="${id}"${state.tab === id ? ' aria-current="page"' : ""}>${esc(t(labelKey))}</button>`;
   app.innerHTML = `
     <div class="env-banner">${icon("i-info")}${esc(t("env.banner"))}</div>
@@ -279,9 +365,10 @@ function render(focusId?: string) {
         ${navBtn("home", "tabs.home")}
         ${navBtn("issue", "tabs.issue")}
         ${navBtn("view", "tabs.view")}
+        ${navBtn("donate", "tabs.donate")}
       </nav>
       <div id="banners">${renderBanners()}</div>
-      <main id="main">${state.tab === "home" ? renderHome() : state.tab === "issue" ? renderIssue() : renderView()}</main>
+      <main id="main">${state.tab === "home" ? renderHome() : state.tab === "issue" ? renderIssue() : state.tab === "donate" ? renderDonate() : renderView()}</main>
       ${renderTech()}
       <footer class="footer">${renderLangSwitcher()}<p>${esc(t("footer.localOnly"))}</p></footer>
     </div>`;
@@ -290,6 +377,7 @@ function render(focusId?: string) {
     scheduleFeeEstimate(50);
   }
   else if (state.tab === "view") syncView();
+  else if (state.tab === "donate") void estimateDonateGas();
   if (focusId) $(focusId)?.focus();
 }
 
@@ -304,7 +392,8 @@ function renderHomeReceived(): string {
   if (!r.loaded || r.badges.length === 0) {
     return `<div class="empty-box"><p class="hint">${esc(t("home.receivedEmpty"))}</p><div class="actions"><a class="btn small primary" href="#/issue" data-tab="issue">${esc(t("home.receivedEmptyIssue"))}</a><button class="btn small" type="button" data-tab="view">${esc(t("home.receivedEmptyAction"))}</button></div></div>`;
   }
-  return `<div class="badge-list">${r.badges.map((b) => renderBadgeCard(b, { account: state.account })).join("")}</div>`;
+  const { visible, muted } = partitionMutedBadges(r.badges, state.mute.uids);
+  return `${renderMuteToast()}<div class="badge-list">${visible.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true })).join("")}</div>${renderMutedSection(muted)}`;
 }
 
 function renderHomeIssued(): string {
@@ -348,6 +437,7 @@ function renderHome(): string {
         <div class="actions">
           <button class="btn primary" type="button" data-action="connect-to-issue">${esc(t("home.issueCtaButton"))}</button>
         </div>
+        <p class="home-donate-hint">${esc(t("home.donateLead"))} <a href="#/donate" data-tab="donate">${esc(t("home.donateLink"))}</a></p>
       </section>`;
   }
   const connStatus = wrongNetwork()
@@ -359,6 +449,7 @@ function renderHome(): string {
       <div class="home-actions">
         <button class="btn primary" type="button" data-tab="issue">${esc(t("home.actionIssue"))}</button>
         <button class="btn" type="button" data-tab="view">${esc(t("home.actionView"))}</button>
+        <button class="btn" type="button" data-tab="donate" id="btn-home-donate">${esc(t("home.donateBtn"))}</button>
       </div>
     </section>
     <section class="home-sec" aria-labelledby="h-home-received">
@@ -552,12 +643,25 @@ function renderIssue(): string {
         ${state.rcpt === "single" ? renderField({ id: "f-recipient", field: "recipient", label: t("issue.recipientLabel"), required: true, hint: fieldHint("recipient"), invalid: fieldInvalid("recipient"), full: true, control: input("f-recipient", `class="mono" placeholder="0x…" autocomplete="off" spellcheck="false"`, f.recipient) }) : renderBulkField()}
         ${renderExpiryField({ preset: locked ? state.bulk.session!.expiryInput.preset : state.issue.preset, custom: locked ? state.bulk.session!.expiryInput.custom : state.issue.custom, message: expiryMessage() })}
       </div>
+      ${renderByteCounter(evaluateBadgeByteCount({ eventName: f.eventName, category: f.category, description: f.description }), state.mode === "A")}
       <div class="notice notice--warn" role="note">${icon("i-warn")}<div><strong>${esc(t("issue.publicTitle"))}</strong>${esc(t("issue.publicBody"))}</div></div>
       <div class="field"><label style="display:flex;gap:10px;align-items:flex-start;font-weight:400"><input type="checkbox" id="chk-ack" style="width:22px;height:22px;accent-color:var(--gold);flex:none;margin:0" ${state.issue.ack ? "checked" : ""}> ${esc(t("issue.ackLabel"))}</label></div>
 
       <h2 class="step-h"><span class="num" aria-hidden="true">2</span>${esc(t("issue.step2"))}</h2>
-      ${renderModeSelect({ name: "mode", value: state.mode, balance: state.balance, bulk: state.rcpt === "bulk" })}
+      <div id="pool-status-slot">${renderPoolStatusBanner(state.pool, { showDonateLink: true })}</div>
+      ${renderModeSelect({
+        name: "mode",
+        value: state.mode,
+        balance: state.balance,
+        bulk: state.rcpt === "bulk",
+        pool: {
+          enabled: true,
+          disabled: state.pool.availability !== "available",
+          reason: poolUnavailableReason(),
+        },
+      })}
       ${state.rcpt === "bulk" ? `<div id="bulk-mode-notice">${renderBulkModeNotice()}</div>` : ""}
+      ${state.mode === "P" ? renderPoolDeadlineSelect() : ""}
       ${state.mode === "B" ? renderDeadlineSelect({ id: "sel-deadline", days: state.deadlineDays }) : ""}
 
       ${renderPreSubmit()}
@@ -677,7 +781,7 @@ async function runFeeEstimate() {
 
 /** 実行前の手数料・負担・失敗時挙動の事前表示（設計書 5.3）。 */
 function renderPreSubmit(): string {
-  const signed = state.mode === "B";
+  const signed = state.mode === "B" || state.mode === "P";
   const bulk = state.rcpt === "bulk";
   const bp = bulk ? bulkParse() : null;
   const bn = bp?.valid.length ?? 0;
@@ -826,6 +930,7 @@ function renderIssueOut(out: IssueOut | null): string {
 
 /** 署名モードの完了パネル（発行・取り消しで共用）。オンチェーン由来の値（イベント名・UID・アドレス）は翻訳しない。 */
 function renderSignedPanel(m: SignedModel): string {
+  if (m.viaPool) return renderPoolRelayPanel(m);
   const issue = m.kind !== "revoke";
   const bulk = m.kind === "bulk";
   const json = payloads.get(m.key)?.json ?? "";
@@ -1539,20 +1644,27 @@ function renderViewResult(): string {
   if (v.badges.length === 0) {
     return `${h}${renderNotice("info", t("view.notFoundTitle"), esc(t("view.notFoundBody")))}`;
   }
-  const c = countByStatus(v.badges);
+  const { visible, muted } = partitionMutedBadges(v.badges, state.mute.uids);
+  const c = countByStatus(visible);
   const keys: [FilterKey, string][] = [["all", t("view.filterAll")], ["valid", t("status.valid")], ["expired", t("status.expired")], ["revoked", t("status.revoked")]];
-  const shown = v.filter === "all" ? v.badges : v.badges.filter((b) => b.status === v.filter);
+  const shown = v.filter === "all" ? visible : visible.filter((b) => b.status === v.filter);
   const connectHint =
-    !state.account && v.badges.some((b) => b.status !== "revoked" && b.revocable)
+    !state.account && visible.some((b) => b.status !== "revoked" && b.revocable)
       ? `<p class="hint">${esc(t("view.connectToRevokeHint"))} <button class="btn small ghost" type="button" data-action="connect">${esc(t("wallet.connect"))}</button></p>`
       : "";
+  const summaryText =
+    muted.length > 0
+      ? t("mute.summaryWithMuted", { n: v.badges.length, m: muted.length })
+      : tp("view.summary", c.all, { valid: c.valid, expired: c.expired, revoked: c.revoked });
   return `${h}
-    <p class="lead" style="margin:var(--sp-5) 0 0" data-count="${c.all}">${esc(tp("view.summary", c.all, { valid: c.valid, expired: c.expired, revoked: c.revoked }))}</p>
+    ${renderMuteToast()}
+    <p class="lead" style="margin:var(--sp-5) 0 0" data-count="${v.badges.length}">${esc(summaryText)}</p>
     <div class="filters" role="group" aria-label="${esc(t("view.filterLabel"))}">${keys
       .map(([k, l]) => `<button type="button" data-filter="${k}" aria-pressed="${v.filter === k}">${esc(l)}<span class="n">${c[k]}</span></button>`)
       .join("")}</div>
     ${connectHint}
-    ${shown.length === 0 ? `<p class="hint">${esc(t("view.noneInFilter"))}</p>` : `<div class="badge-list">${shown.map((b) => renderBadgeCard(b, { account: state.account })).join("")}</div>`}`;
+    ${shown.length === 0 ? `<p class="hint">${esc(t("view.noneInFilter"))}</p>` : `<div class="badge-list">${shown.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true })).join("")}</div>`}
+    ${renderMutedSection(muted)}`;
 }
 
 function updateView() {
@@ -1613,20 +1725,29 @@ function revokeTargetBadge(uid: Hex): Badge | undefined {
 
 function confirmHtml(b: Badge): string {
   const signed = b.delegatedViaProxy;
-  const zeroGas = !signed && state.balance === 0n;
+  const poolAvail = state.pool.availability === "available";
+  const selfPayFallback = signed && !poolAvail;
+  const zeroGas = (!signed || selfPayFallback) && state.balance === 0n;
   const d = b.data;
+  const deadlineEst = formatJstHHMM(nowSec() + state.poolDeadlineSec);
+  const feeInfo = signed
+    ? poolAvail
+      ? `<p class="hint" id="rv-fee">${esc(t("pool.revokeFeeFree"))}<br>${esc(t("pool.deadlineUntil", { time: deadlineEst }))}</p>${renderPoolStatusBanner(state.pool)}`
+      : `${renderPoolStatusBanner(state.pool)}<p class="hint" id="rv-fee">${esc(t("pool.revokeFeeSelf", { fee: "0.0011", unit: NATIVE_SYMBOL }))}</p>`
+    : `<p class="hint" id="rv-fee">${esc(t("pool.revokeFeeSelf", { fee: "0.0011", unit: NATIVE_SYMBOL }))}</p>`;
   return `
     <div class="modal-head"><h2 id="dlg-t">${esc(t("revoke.dialogTitle"))}</h2></div>
     <div class="modal-body">
-      <div class="target-box"><strong lang="">${esc(d?.eventName ?? t("card.undecodable"))}</strong>${d ? `<span lang="">（${esc(d.category)}）</span>` : ""}<br><span class="hint">${esc(t("revoke.targetRecipient", { recipient: short(b.recipient) }))} ／ ${esc(t("revoke.targetIssued", { time: fmtTime(b.time) }))}</span></div>
+      <div class="target-box"><strong lang="">${esc(d?.eventName ?? t("card.undecodable"))}</strong>${d ? `<span lang="">（${esc(d.category)}）</span>` : ""}<br><span class="hint">${esc(t("revoke.targetRecipient", { recipient: short(b.recipient) }))} ／ ${esc(t("revoke.targetIssued", { time: fmtTime(b.time) }))} ／ No. ${esc(shortUid(b.uid))}</span></div>
       ${renderNotice("danger", t("revoke.irreversibleTitle"), esc(t("revoke.irreversibleBody")))}
-      <p class="hint" id="rv-method">${t(signed ? "revoke.howSigned" : "revoke.howDirect")}</p>
+      ${feeInfo}
+      <p class="hint">${esc(t("pool.revokeFailNoOp"))}</p>
       ${zeroGas ? `<p class="hint">${esc(t("revoke.zeroGasHint"))}</p>` : ""}
-      ${signed ? renderDeadlineSelect({ id: "sel-deadline-r", days: state.deadlineDays }) : ""}
+      ${signed && !selfPayFallback ? renderPoolDeadlineSelect("sel-deadline-r") : ""}
     </div>
     <div class="modal-foot">
       <button class="btn" type="button" autofocus id="btn-revoke-cancel">${esc(t("common.cancel"))}</button>
-      <button class="btn danger-solid" type="button" id="btn-revoke-exec">${esc(t("revoke.execute"))}</button>
+      <button class="btn danger-solid" type="button" id="btn-revoke-exec">${esc(selfPayFallback ? t("pool.revokeExecuteSelf") : t("revoke.execute"))}</button>
     </div>`;
 }
 
@@ -1836,7 +1957,7 @@ function flashCopied(btn: HTMLElement, ok: boolean) {
   }, 2000);
 }
 
-function selectTab(tabName: "home" | "issue" | "view") {
+function selectTab(tabName: "home" | "issue" | "view" | "donate") {
   readIssueForm();
   if ($("v-address")) state.view.address = fieldVal("v-address");
   if ($("home-address")) state.home.searchAddr = fieldVal("home-address");
@@ -1853,10 +1974,62 @@ document.addEventListener("click", (ev) => {
   const tab = closest("[data-tab]");
   if (tab) {
     ev.preventDefault();
-    const next = tab.dataset.tab === "view" ? "view" : tab.dataset.tab === "issue" ? "issue" : "home";
+    const next = tab.dataset.tab === "view" ? "view" : tab.dataset.tab === "issue" ? "issue" : tab.dataset.tab === "donate" ? "donate" : "home";
     return selectTab(next);
   }
   if (closest("#btn-home-search")) return doHomeSearch();
+  if (closest("#btn-donate-submit")) return void runDonate();
+  const muteBtn = closest("[data-mute-uid]");
+  if (muteBtn) {
+    const uid = muteBtn.dataset.muteUid!;
+    const res = muteBadge(uid);
+    state.mute.uids = res.muted;
+    state.mute.toast = { uid, persisted: res.persisted };
+    if (state.tab === "view") updateView();
+    else if (state.tab === "home") updateHomeSections();
+    return;
+  }
+  const unmuteBtn = closest("[data-unmute-uid]");
+  if (unmuteBtn) {
+    const uid = unmuteBtn.dataset.unmuteUid!;
+    const res = unmuteBadge(uid);
+    state.mute.uids = res.muted;
+    if (state.mute.toast?.uid.toLowerCase() === uid.toLowerCase()) state.mute.toast = null;
+    if (state.tab === "view") updateView();
+    else if (state.tab === "home") updateHomeSections();
+    return;
+  }
+  if (closest("#btn-mute-undo") && state.mute.toast) {
+    const res = unmuteBadge(state.mute.toast.uid);
+    state.mute.uids = res.muted;
+    state.mute.toast = null;
+    if (state.tab === "view") updateView();
+    else if (state.tab === "home") updateHomeSections();
+    return;
+  }
+  if (closest("#btn-mute-toggle")) {
+    state.mute.showList = !state.mute.showList;
+    if (state.tab === "view") updateView();
+    else if (state.tab === "home") updateHomeSections();
+    return;
+  }
+  if (closest("[data-action='fallback-self-pay']")) {
+    state.mode = "A";
+    state.modeTouched = true;
+    setIssueOut(null);
+    return render("btn-attest");
+  }
+  if (closest("[data-action='fallback-resign']")) {
+    setIssueOut(null);
+    return void runSignDelegated();
+  }
+  if (closest("[data-action='fallback-keep-waiting']")) {
+    if (state.issue.out?.kind === "signed") {
+      state.issue.out.signed.timedOut = false;
+      setIssueOut(state.issue.out);
+    }
+    return;
+  }
 
   if (closest("#btn-connect")) return void doConnect();
 
@@ -2089,6 +2262,7 @@ document.addEventListener(
 function routeFromHash() {
   const h = location.hash;
   if (h.startsWith("#/issue")) return { tab: "issue" as const, addr: null };
+  if (h.startsWith("#/donate")) return { tab: "donate" as const, addr: null };
   if (h.startsWith("#/view")) {
     const m = h.match(/^#\/view\/(0x[0-9a-fA-F]{40})$/);
     return { tab: "view" as const, addr: m ? m[1] : null };
@@ -2202,6 +2376,7 @@ document.body.insertAdjacentHTML("afterbegin", ICON_SPRITE);
   } catch {
     /* ignore */
   }
+  void refreshPoolStatus();
   const p = getProvider();
   if (p) {
     try {
@@ -2236,3 +2411,512 @@ document.body.insertAdjacentHTML("afterbegin", ICON_SPRITE);
     }
   }
 })();
+
+
+// ================================================================
+// Phase A: 無料枠ステータス・寄付画面・リレイ待ち・端末内ミュート
+// ================================================================
+
+function poolUnavailableReason(): string | undefined {
+  switch (state.pool.availability) {
+    case "daily-limit":
+      return t("pool.dailyLimit");
+    case "low-balance":
+      return t("pool.lowBalance");
+    case "error":
+      return t("pool.loadFailed");
+    case "loading":
+      return t("pool.loading");
+    default:
+      return undefined;
+  }
+}
+
+async function refreshPoolStatus() {
+  try {
+    const status = await fetchPoolStatus(publicClient);
+    const { availability, lowWarning } = classifyPoolAvailability(status);
+    state.pool = { availability, status, lowWarning };
+  } catch (err) {
+    state.pool = { availability: "error", errorMessage: (err as Error)?.message ?? String(err) };
+  }
+  const slot = $("pool-status-slot");
+  if (slot) slot.innerHTML = renderPoolStatusBanner(state.pool, { showDonateLink: true });
+  const tech = $("tech");
+  if (tech) tech.outerHTML = renderTech();
+}
+
+function renderPoolDeadlineSelect(id = "sel-pool-deadline"): string {
+  const est = formatJstHHMM(nowSec() + state.poolDeadlineSec);
+  const mins = Math.round(state.poolDeadlineSec / 60);
+  const rcpt = issueForm.recipient.trim() || "0x…";
+  const evt = issueForm.eventName.trim() || t("preview.eventPlaceholder");
+  return `<div class="field" style="margin-top:12px">
+    <label for="${id}">${esc(t("pool.deadlineLabel"))}</label>
+    <select id="${id}" data-pool-deadline>
+      <option value="1800" ${state.poolDeadlineSec === 1800 ? "selected" : ""}>${esc(t("pool.deadline30m"))}</option>
+      <option value="3600" ${state.poolDeadlineSec === 3600 ? "selected" : ""}>${esc(t("pool.deadline60m"))}</option>
+    </select>
+    <div class="field-msg"><span class="msg">${esc(t("pool.deadlineRelative", { mm: mins, time: est }))}</span></div>
+    <p class="hint" style="margin-top:6px">${esc(t("pool.signHumanSummary", { addr: short(rcpt), eventName: evt, time: est }))}</p>
+  </div>`;
+}
+
+function renderPoolRelayPanel(m: SignedModel): string {
+  const json = payloads.get(m.key)?.json ?? "";
+  const deadlineSec = Number(m.deadline);
+  const remSec = Math.max(0, deadlineSec - nowSec());
+  const isExpired = !!m.expired || remSec === 0;
+  const remMin = Math.floor(remSec / 60);
+  const remS = remSec % 60;
+  const jstDeadline = formatJstHHMM(deadlineSec);
+  const isRevoke = m.kind === "revoke";
+
+  if (m.relayedConfirmed) {
+    const c = m.relayedConfirmed;
+    return `<div data-result="relay-confirmed">
+      ${renderNotice(
+        "ok",
+        isRevoke ? t("pool.revokeConfirmed") : t("pool.confirmedTitle"),
+        `UID: <span class="mono">${esc(shortUid(c.uid))}</span> ・ Tx: ${txLinkHtml(c.txHash)}<br>${esc(t("donate.doneAt", { time: formatJstDateTime(c.confirmedAtSec) }))}`,
+      )}
+    </div>`;
+  }
+
+  const pendingBadge: Badge = {
+    uid: zeroHash,
+    recipient: m.recipient ?? (zeroHash.slice(0, 42) as Address),
+    easAttester: EIP712_PROXY_ADDRESS,
+    issuer: m.signer,
+    delegatedViaProxy: true,
+    time: BigInt(m.signedAtSec ?? nowSec()),
+    expirationTime: m.expirationTime ?? 0n,
+    revocationTime: 0n,
+    revoked: false,
+    expired: false,
+    status: "valid",
+    revocable: true,
+    refUID: zeroHash,
+    badgeType: "event",
+    data: m.badgeData ?? issueForm,
+    rawData: "0x",
+    txHash: null,
+    blockNumber: 0n,
+  };
+
+  let fallbackHtml = "";
+  if (isExpired) {
+    fallbackHtml = renderNotice(
+      "danger",
+      t("pool.expired"),
+      `<div class="relay-fallback-actions">
+        ${state.pool.availability === "available" ? `<button class="btn primary" type="button" data-action="fallback-resign">${esc(t("pool.resign"))}</button>` : ""}
+        <button class="btn" type="button" data-action="fallback-self-pay">${esc(t("pool.selfPay"))}</button>
+      </div>`,
+      `data-relay-fallback="expired"`,
+    );
+  } else if (state.pool.availability !== "available" && state.pool.availability !== "loading") {
+    fallbackHtml = renderNotice(
+      "warn",
+      t("pool.capWhileWaiting"),
+      `<div class="relay-fallback-actions">
+        <button class="btn primary" type="button" data-action="fallback-self-pay">${esc(t("pool.selfPay"))}</button>
+      </div>`,
+      `data-relay-fallback="cap"`,
+    );
+  } else if (m.timedOut) {
+    fallbackHtml = renderNotice(
+      "warn",
+      t("pool.notRelayed"),
+      `<div class="relay-fallback-actions">
+        <button class="btn primary" type="button" data-action="fallback-self-pay">${esc(t("pool.selfPay"))}</button>
+        <button class="btn" type="button" data-action="fallback-keep-waiting">${esc(t("pool.keepWaiting"))}</button>
+      </div>`,
+      `data-relay-fallback="timeout"`,
+    );
+  }
+
+  return `<div data-result="pool-relay-wait">
+    <div class="result-hero">${icon("i-clock", "big info")}<div>
+      <h3>${esc(isRevoke ? t("signed.titleRevoke") : t("signed.titleIssue"))}</h3>
+      <p class="hint" style="margin:0">${esc(t("status.pending"))}</p>
+    </div></div>
+    <div class="relay-wait-meta">
+      <span>${esc(t("pool.deadlineUntil", { time: jstDeadline }))}</span>
+      <span aria-live="polite" data-relay-rem-min="${remMin}">${esc(t("pool.remainingTime", { mm: remMin, ss: String(remS).padStart(2, "0") }))}</span>
+    </div>
+    ${fallbackHtml}
+    ${!isRevoke ? renderBadgeCard(pendingBadge, { account: state.account, pendingSignature: true, pendingRelay: true }) : `<p class="badge-pending-chain-note" data-pending-note>${icon("i-info")}<span>${esc(t("pool.pendingRelayNote"))}</span></p>`}
+    <div class="actions" style="margin-top:12px">
+      <button class="btn" type="button" data-download="${m.key}">${esc(t("signed.download"))}</button>
+      <button class="btn ghost" type="button" data-copy="${m.key}">${esc(t("common.copy"))}</button>
+    </div>
+    ${json ? `<details class="tech"><summary>${esc(t("signed.techSummary"))}</summary><div class="body"><pre class="json" data-payload-json="${m.key}">${esc(json)}</pre></div></details>` : ""}
+  </div>`;
+}
+
+// ---------------------------------------------------------------- 寄付画面 (#/donate)
+
+function currentDonateRaw(): string {
+  return state.donate.preset === "custom" ? state.donate.custom : state.donate.preset;
+}
+
+async function estimateDonateGas() {
+  const parsed = parseDonationInput(currentDonateRaw());
+  if (!parsed.ok) {
+    state.donate.gasFee = null;
+    return;
+  }
+  try {
+    const gasPrice = await publicClient.getGasPrice();
+    let gas = 330_000n;
+    if (state.account && !wrongNetwork()) {
+      try {
+        gas = await publicClient.estimateContractGas({
+          account: state.account,
+          address: OWNERLESS_POOL_ADDRESS,
+          abi: OWNERLESS_POOL_ABI,
+          functionName: "donate",
+          value: parsed.wei,
+        });
+      } catch {
+        /* 残高不足などでも参考ガス量を使用 */
+      }
+    }
+    state.donate.gasFee = gas * gasPrice;
+  } catch {
+    state.donate.gasFee = 1_830_000_000_000_000n; // ~0.00183 TEST42 fallback
+  }
+  const el = $("donate-preconfirm-gas");
+  if (el && state.donate.gasFee !== null) {
+    el.textContent = t("donate.preconfirmGas", { fee: formatTokenAmount(state.donate.gasFee), unit: NATIVE_SYMBOL });
+  }
+  const tot = $("donate-preconfirm-total");
+  if (tot && state.donate.gasFee !== null && parsed.ok) {
+    tot.textContent = t("donate.preconfirmTotal", {
+      total: formatTokenAmount(parsed.wei + state.donate.gasFee),
+      unit: NATIVE_SYMBOL,
+    });
+  }
+}
+
+function renderDonateOut(out: DonateOut | null): string {
+  if (!out) return "";
+  if (out.kind === "signing") {
+    return renderNotice("info", t("donate.signing"), "", `data-donate-state="signing"`);
+  }
+  if (out.kind === "submitted") {
+    return renderNotice(
+      "info",
+      t("donate.submitted"),
+      `Tx: ${txLinkHtml(out.txHash)}`,
+      `data-donate-state="submitted"`,
+    );
+  }
+  if (out.kind === "error") {
+    return renderErrorNotice(out.err);
+  }
+  const issuedBadge: Badge = {
+    uid: out.uid,
+    recipient: out.donor,
+    easAttester: OWNERLESS_POOL_ADDRESS,
+    issuer: OWNERLESS_POOL_ADDRESS,
+    delegatedViaProxy: false,
+    time: BigInt(out.confirmedAtSec),
+    expirationTime: 0n,
+    revocationTime: 0n,
+    revoked: false,
+    expired: false,
+    status: "valid",
+    revocable: false,
+    refUID: zeroHash,
+    badgeType: "supporter",
+    supporter: {
+      tier: out.tier,
+      amountWei: out.amountWei,
+      donationCount: out.donationCount,
+      cumulativeWei: out.cumulativeWei,
+    },
+    data: null,
+    rawData: "0x",
+    txHash: out.txHash,
+    blockNumber: 0n,
+  };
+  return `<div data-donate-state="confirmed">
+    ${renderNotice(
+      "ok",
+      t("donate.doneTitle"),
+      `${esc(t("donate.doneSummary", {
+        amount: formatTokenAmount(out.amountWei),
+        unit: NATIVE_SYMBOL,
+        tier: out.tier,
+        count: out.donationCount,
+        cumulative: formatTokenAmount(out.cumulativeWei),
+      }))}<br>UID: <span class="mono">${esc(shortUid(out.uid))}</span> ・ Tx: ${txLinkHtml(out.txHash)}<br>${esc(t("donate.doneActualGas", { fee: formatTokenAmount(out.gasFeeWei), unit: NATIVE_SYMBOL }))} ・ ${esc(t("donate.doneAt", { time: formatJstDateTime(out.confirmedAtSec) }))}`,
+    )}
+    <div style="margin-top:14px">${renderBadgeCard(issuedBadge, { account: state.account })}</div>
+  </div>`;
+}
+
+function renderDonate(): string {
+  const unit = NATIVE_SYMBOL;
+  const raw = currentDonateRaw();
+  const parsed = parseDonationInput(raw);
+  const gasFee = state.donate.gasFee ?? 1_830_000_000_000_000n;
+  const exceedsBalance =
+    parsed.ok && state.account && state.balance !== null && parsed.wei + gasFee > state.balance;
+
+  let inputError = "";
+  if (!parsed.ok) {
+    if (parsed.reason === "empty") inputError = t("donate.errEmpty");
+    else if (parsed.reason === "invalid") inputError = t("donate.errInvalid");
+    else inputError = t("donate.errBelowMin", { min: "0.01", unit });
+  } else if (exceedsBalance) {
+    inputError = t("donate.errExceedsBalance");
+  }
+
+  const previewTier = parsed.ok ? parsed.tier : 1;
+  const nextDelta = parsed.ok ? nextTierDelta(parsed.wei) : null;
+  const previewCard = renderCertificateCard({
+    kind: "preview",
+    badgeType: "supporter",
+    supporterTier: previewTier,
+    eventName: t("supporter.title"),
+    category: t("supporter.typeLabel"),
+    certNo: "PREVIEW",
+    recipient: state.account ?? "0x0000000000000000000000000000000000000000",
+    issuedDate: fmtShortDate(BigInt(nowSec())),
+    status: "preview",
+  });
+
+  const connSection = !hasProvider()
+    ? renderNotice("info", t("donate.walletNotFound"), link("https://metamask.io/download/", t("donate.walletInstall")))
+    : state.connecting
+      ? `<p class="hint" role="status"><span class="spin" aria-hidden="true"></span>${esc(t("donate.connecting"))}</p>`
+      : !state.account
+        ? `<div class="actions" style="margin-top:8px"><p class="hint" style="margin:0">${esc(t("donate.connectNeeded"))}</p><button class="btn primary" type="button" id="btn-connect">${esc(t("wallet.connect"))}</button></div>`
+        : wrongNetwork()
+          ? ""
+          : `<div class="home-conn"><span class="dot" aria-hidden="true"></span><span>${esc(t("wallet.connectedStatus", { addr: short(state.account), network: t("techPool.testnetName") }))}${state.balance !== null ? ` ・ ${esc(t("donate.balance", { balance: formatTokenAmount(state.balance), unit }))}` : ""}</span></div>`;
+
+  const canSubmit =
+    !!state.account && !wrongNetwork() && parsed.ok && !exceedsBalance && !state.donate.busy;
+
+  return `<section class="card" aria-labelledby="h-donate">
+    <h2 id="h-donate">${esc(t("donate.title"))}</h2>
+    <p class="lead">${esc(t("donate.lead"))}</p>
+    <div class="donate-section">${connSection}</div>
+
+    <div class="donate-section">
+      <fieldset class="donate-presets" role="radiogroup" aria-label="${esc(t("donate.amountLabel"))}">
+        ${DONATION_PRESETS.map((amt, idx) => `<label class="donate-preset">
+          <input class="sr-only" type="radio" name="donate-preset" value="${amt}" data-donate-preset="${amt}" ${state.donate.preset === amt ? "checked" : ""}>
+          <span class="donate-preset-amt">${amt} ${unit}</span>
+          <span class="donate-preset-tier">${esc(t("supporter.tier", { n: idx + 1 }))}</span>
+        </label>`).join("")}
+        <label class="donate-preset">
+          <input class="sr-only" type="radio" name="donate-preset" value="custom" data-donate-preset="custom" ${state.donate.preset === "custom" ? "checked" : ""}>
+          <span class="donate-preset-amt">${esc(t("donate.customOption"))}</span>
+          <span class="donate-preset-tier">0.01+ ${unit}</span>
+        </label>
+      </fieldset>
+      ${state.donate.preset === "custom" ? `<div class="donate-custom-row">
+        <input id="donate-custom" type="text" inputmode="decimal" class="mono" value="${esc(state.donate.custom)}" placeholder="${esc(t("donate.customPlaceholder"))}" aria-label="${esc(t("donate.customOption"))}" />
+        <span class="donate-unit">${unit}</span>
+      </div>` : ""}
+      ${inputError ? `<p class="field-msg" style="color:var(--danger);margin-top:8px" role="alert">${icon("i-warn")}${esc(inputError)}</p>` : ""}
+      <div class="donate-tier-row" aria-live="polite">
+        ${parsed.ok ? `<span class="donate-tier-pill">${esc(t("supporter.tier", { n: parsed.tier }))}</span>` : ""}
+        ${nextDelta ? `<span class="hint">${esc(t("donate.nextTierHint", { diff: formatTokenAmount(nextDelta.diffWei), unit, next: nextDelta.nextTier }))}</span>` : ""}
+      </div>
+    </div>
+
+    <div class="donate-section">
+      <h3 class="sec-h">${esc(t("donate.previewTitle"))}</h3>
+      <div class="donate-preview-wrap">${previewCard}</div>
+    </div>
+
+    <div class="donate-section">
+      <h3 class="sec-h">${esc(t("donate.preconfirmTitle"))}</h3>
+      <ul class="donate-preconfirm">
+        <li>${esc(t("donate.preconfirmAmount", { amount: parsed.ok ? formatTokenAmount(parsed.wei) : "—", unit }))}</li>
+        <li id="donate-preconfirm-gas">${esc(t("donate.preconfirmGas", { fee: formatTokenAmount(gasFee), unit }))}</li>
+        <li id="donate-preconfirm-total">${esc(t("donate.preconfirmTotal", { total: parsed.ok ? formatTokenAmount(parsed.wei + gasFee) : "—", unit }))}</li>
+        <li>${esc(t("donate.preconfirmOwnerless"))}</li>
+        <li>${esc(t("donate.preconfirmPurpose", { unit }))}</li>
+        <li>${esc(t("donate.preconfirmAtomic"))}</li>
+        <li>${esc(t("donate.preconfirmRollback"))}</li>
+        <li>${esc(t("donate.preconfirmPublic"))}</li>
+      </ul>
+      ${state.account ? `<div class="actions" style="margin-top:16px">
+        <button class="btn primary" type="button" id="btn-donate-submit"${canSubmit ? "" : " disabled"}>${state.donate.busy ? `<span class="spin" aria-hidden="true"></span>` : ""}${esc(t("donate.submit"))}</button>
+      </div>` : ""}
+    </div>
+
+    <div id="donate-result" aria-live="polite">${renderDonateOut(state.donate.out)}</div>
+
+    <div class="donate-section">
+      <p class="donate-direct-warn">${icon("i-warn")} ${esc(t("donate.directTransferWarn"))}</p>
+      <p class="hint">${esc(t("donate.poolAddressLabel"))}: ${renderAddress(OWNERLESS_POOL_ADDRESS, { full: true })} ／ ${link(addressUrl(OWNERLESS_POOL_ADDRESS), t("tech.explorer"))}</p>
+    </div>
+  </section>`;
+}
+
+async function runDonate() {
+  if (state.donate.busy) return;
+  const parsed = parseDonationInput(currentDonateRaw());
+  if (!parsed.ok) return;
+  try {
+    const w = await requireWallet();
+    state.donate.busy = true;
+    state.donate.out = { kind: "signing" };
+    render();
+    const txHash = await w.walletClient.writeContract({
+      address: OWNERLESS_POOL_ADDRESS,
+      abi: OWNERLESS_POOL_ABI,
+      functionName: "donate",
+      value: parsed.wei,
+      account: w.account,
+      chain: testnetChain,
+    });
+    state.donate.out = { kind: "submitted", txHash };
+    render();
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+    if (receipt.status !== "success") {
+      throw new AppError("tx-failed", "donate() transaction reverted");
+    }
+    let uid: Hex = zeroHash;
+    let tier: number = parsed.tier;
+    let donationCount = 1;
+    let cumulativeWei = parsed.wei;
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() === OWNERLESS_POOL_ADDRESS.toLowerCase()) {
+        try {
+          const dec = decodeEventLog({ abi: OWNERLESS_POOL_ABI, data: log.data, topics: log.topics });
+          if (dec.eventName === "Donated") {
+            uid = dec.args.uid;
+            tier = Number(dec.args.tier);
+            donationCount = Number(dec.args.donationCount);
+            cumulativeWei = dec.args.cumulativeWei;
+          }
+        } catch {
+          /* ignore non-matching logs */
+        }
+      }
+    }
+    const gasFeeWei = receipt.gasUsed * receipt.effectiveGasPrice;
+    state.donate.out = {
+      kind: "confirmed",
+      txHash,
+      uid,
+      amountWei: parsed.wei,
+      tier,
+      donationCount,
+      cumulativeWei,
+      gasFeeWei,
+      confirmedAtSec: nowSec(),
+      donor: w.account,
+    };
+    await refreshBalance();
+    void refreshPoolStatus();
+    if (state.account) {
+      try {
+        const ds = await fetchDonorStats(publicClient, state.account);
+        state.donate.donorCount = ds.count;
+        state.donate.donorCumulativeWei = ds.cumulativeWei;
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch (err) {
+    state.donate.out = { kind: "error", err };
+  } finally {
+    state.donate.busy = false;
+    render();
+  }
+}
+
+// ---------------------------------------------------------------- 端末内ミュート UI
+
+function renderMuteToast(): string {
+  const toast = state.mute.toast;
+  if (!toast) return "";
+  return `<div class="mute-toast" role="status" aria-live="polite" data-mute-toast="true">
+    <span>${esc(t("mute.hidden"))}</span>
+    <button class="btn small ghost" type="button" id="btn-mute-undo">${esc(t("mute.undo"))}</button>
+    <p class="mute-toast-note">${esc(toast.persisted ? t("mute.note") : t("mute.noStorage"))}</p>
+  </div>`;
+}
+
+function renderMutedSection(muted: Badge[]): string {
+  if (muted.length === 0) return "";
+  return `<div class="mute-bar" data-muted-count="${muted.length}">
+    <span>${esc(t("mute.count", { n: muted.length }))}</span>
+    <button class="btn small ghost" type="button" id="btn-mute-toggle">${esc(t(state.mute.showList ? "mute.hideList" : "mute.show"))}</button>
+  </div>
+  ${state.mute.showList ? `<div class="mute-list-wrap" data-muted-list="open">
+    <p class="hint" style="margin:0 0 12px">${esc(t("mute.note"))}</p>
+    <div class="badge-list">${muted.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true, muted: true })).join("")}</div>
+  </div>` : ""}`;
+}
+
+// 入力・変更イベント（寄付プリセット・カスタム金額・プール期限・バイト数リアルタイム更新）
+document.addEventListener("change", (ev) => {
+  const target = ev.target as HTMLElement;
+  if (target.matches("input[data-donate-preset]")) {
+    state.donate.preset = ((target as HTMLInputElement).dataset.donatePreset ?? DEFAULT_DONATION_PRESET) as typeof state.donate.preset;
+    state.donate.out = null;
+    render();
+    if (state.donate.preset === "custom") $("donate-custom")?.focus();
+  } else if (target.matches("select[data-pool-deadline]")) {
+    const val = Number((target as HTMLSelectElement).value);
+    if (val === 1800 || val === 3600) state.poolDeadlineSec = val;
+    if (state.rv) paintRevoke();
+    else render();
+  }
+});
+
+document.addEventListener("input", (ev) => {
+  const target = ev.target as HTMLElement;
+  if (target.id === "donate-custom") {
+    state.donate.custom = (target as HTMLInputElement).value;
+    state.donate.out = null;
+    const cursor = (target as HTMLInputElement).selectionStart;
+    render();
+    const el = $("donate-custom") as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      if (cursor !== null) el.setSelectionRange(cursor, cursor);
+    }
+  } else if (target.id === "f-event" || target.id === "f-category" || target.id === "f-desc") {
+    readIssueForm();
+    const bcEl = $("byte-counter");
+    if (bcEl) {
+      bcEl.outerHTML = renderByteCounter(evaluateBadgeByteCount(issueForm), state.mode === "A");
+    }
+    syncIssue();
+  }
+});
+
+// Phase A テスト・受け入れスクリーンショット用フック（通常利用では呼ばれない）
+void relayGasLimitWithHeadroom;
+(window as unknown as Record<string, unknown>).__eas42PhaseA = {
+  state,
+  issueForm,
+  render,
+  openRevoke,
+  paintRevoke,
+  setLang,
+  setPoolState(ps: PoolState) {
+    state.pool = ps;
+    render();
+  },
+  setDonateOut(out: DonateOut | null) {
+    state.donate.out = out;
+    render();
+  },
+  setIssueOut(out: IssueOut | null) {
+    setIssueOut(out);
+    render();
+  },
+};

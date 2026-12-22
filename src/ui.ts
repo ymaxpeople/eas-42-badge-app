@@ -3,7 +3,8 @@
  * 文言は辞書（src/locales/*.ts）から t() で引く。オンチェーンの値（イベント名・カテゴリ・説明）、アドレス、UID、Tx は翻訳しない。
  * 見た目は src/style.css（CSS 変数）側で決まる。マークアップの構造とクラス名はここに集約している。
  */
-import { addressUrl, txUrl } from "./chain";
+import { addressUrl, NATIVE_SYMBOL, txUrl } from "./chain";
+import { formatTokenAmount, POOL_PARAMS, type ByteCountStatus, type PoolState } from "./pool";
 import type { Badge } from "./badges";
 import { formatEther, type Hex } from "viem";
 import type { BadgeStatus, ExpiryPreset } from "./expiry";
@@ -76,6 +77,15 @@ export function classifyError(err: unknown): AppErrorCode {
   const raw = errMsg(err);
   if (/user rejected|rejected the request|user denied|denied transaction/i.test(raw)) return "wallet-rejected";
   if (/insufficient funds|gas required exceeds|exceeds balance/i.test(raw)) return "insufficient-funds";
+  if (/DeadlineNotInFuture|DeadlineExpired/i.test(raw)) return "deadline-expired";
+  if (/DeadlineTooFar/i.test(raw)) return "deadline-too-far";
+  if (/DailyBudgetExhausted/i.test(raw)) return "daily-budget-exhausted";
+  if (/DataTooLong/i.test(raw)) return "data-too-long";
+  if (/SchemaNotAllowed|ValueNotAllowed/i.test(raw)) return "schema-not-allowed";
+  if (/PoolBalanceInsufficient/i.test(raw)) return "pool-balance-insufficient";
+  if (/ReimbursementTransferFailed/i.test(raw)) return "reimbursement-failed";
+  if (/DonationBelowMinimum/i.test(raw)) return "donation-below-min";
+  if (/DirectTransferNotAllowed/i.test(raw)) return "direct-transfer-not-allowed";
   if (/reverted|execution reverted/i.test(raw)) return "tx-failed";
   if (/network|fetch|timeout|ECONN|HTTP request failed/i.test(raw)) return "network";
   return "unknown";
@@ -110,6 +120,15 @@ export function friendlyError(err: unknown): FriendlyError {
     case "accounts-rejected": return single("error.accountsRejected");
     case "switch-failed": return { ...single("error.switchFailed"), action: "switch-network" };
     case "bulk-resume-wallet-mismatch": return pair("error.resumeWalletMismatchTitle", "error.resumeWalletMismatchBody");
+    case "deadline-expired": return pair("error.deadlineExpiredTitle", "error.deadlineExpiredBody", "retry");
+    case "deadline-too-far": return pair("error.deadlineTooFarTitle", "error.deadlineTooFarBody", "retry");
+    case "daily-budget-exhausted": return pair("error.dailyBudgetTitle", "error.dailyBudgetBody");
+    case "data-too-long": return pair("error.dataTooLongTitle", "error.dataTooLongBody");
+    case "schema-not-allowed": return pair("error.schemaNotAllowedTitle", "error.schemaNotAllowedBody");
+    case "pool-balance-insufficient": return pair("error.poolLowBalanceTitle", "error.poolLowBalanceBody");
+    case "reimbursement-failed": return pair("error.reimbursementFailedTitle", "error.reimbursementFailedBody", "retry");
+    case "donation-below-min": return { code, title: t("error.donationBelowMinTitle"), body: t("error.donationBelowMinBody", { unit: NATIVE_SYMBOL }), raw };
+    case "direct-transfer-not-allowed": return pair("error.directTransferTitle", "error.directTransferBody");
     default: return pair("error.genericTitle", "error.genericBody");
   }
 }
@@ -207,15 +226,30 @@ export function renderExpiryField(p: { preset: ExpiryPreset; custom: string; mes
 }
 
 /** 発行方法のラジオカード。取り消しの方法は発行方法で決まる（EAS の仕様）ため、選択肢にはしない（ダイアログの説明文で示す）。bulk=まとめて発行のときは文言を差し替える。 */
-export function renderModeSelect(p: { name: "mode"; value: "A" | "B"; balance: bigint | null; bulk?: boolean }): string {
-  const id = (v: "a" | "b") => `${p.name}-${v}`;
+export function renderModeSelect(p: {
+  name: "mode";
+  value: "A" | "P" | "B";
+  balance: bigint | null;
+  bulk?: boolean;
+  pool?: { enabled: boolean; disabled: boolean; reason?: string };
+}): string {
+  const id = (v: "a" | "p" | "b") => `${p.name}-${v}`;
   const zero = p.balance === 0n;
   const k = (single: string, bulk: string) => t(p.bulk ? bulk : single);
-  return `<fieldset class="mode-group" aria-label="${esc(t("mode.groupIssue"))}">
+  const poolOption = p.pool?.enabled
+    ? `<label class="mode${p.pool.disabled ? " mode--disabled" : ""}"${zero && !p.pool.disabled ? ` data-recommended="true" data-recommended-label="${esc(t("common.recommended"))}"` : ""}>
+      <input type="radio" name="${p.name}" id="${id("p")}" value="P" data-mode="P" ${p.value === "P" ? "checked" : ""}${p.pool.disabled ? " disabled" : ""}>
+      <h3>${esc(t("pool.modePoolTitle"))}</h3><p>${esc(t("pool.modePoolDesc"))}</p>
+      <span class="tags"><span class="tag tag--free">${esc(t("pool.tagPoolFree"))}</span></span>
+      ${p.pool.disabled && p.pool.reason ? `<p class="mode-reason">${esc(p.pool.reason)}</p>` : ""}
+    </label>`
+    : "";
+  return `<fieldset class="mode-group${p.pool?.enabled ? " mode-group--3" : ""}" aria-label="${esc(t("mode.groupIssue"))}">
     <label class="mode"><input type="radio" name="${p.name}" id="${id("a")}" value="A" data-mode="A" ${p.value === "A" ? "checked" : ""}>
       <h3>${esc(k("mode.issueDirectTitle", "bulk.directTitle"))}</h3><p>${esc(k("mode.issueDirectDesc", "bulk.directDesc"))}</p>
       <span class="tags"><span class="tag tag--need">${esc(t("mode.tagGasNeeded"))}</span></span></label>
-    <label class="mode" ${zero ? `data-recommended="true" data-recommended-label="${esc(t("common.recommended"))}"` : ""}><input type="radio" name="${p.name}" id="${id("b")}" value="B" data-mode="B" ${p.value === "B" ? "checked" : ""}>
+    ${poolOption}
+    <label class="mode" ${zero && (!p.pool?.enabled || p.pool.disabled) ? `data-recommended="true" data-recommended-label="${esc(t("common.recommended"))}"` : ""}><input type="radio" name="${p.name}" id="${id("b")}" value="B" data-mode="B" ${p.value === "B" ? "checked" : ""}>
       <h3>${esc(k("mode.issueSignedTitle", "bulk.signedTitle"))}</h3><p>${esc(k("mode.issueSignedDesc", "bulk.signedDesc"))}</p>
       <span class="tags"><span class="tag tag--free">${esc(t("mode.tagGasFree"))}</span><span class="tag tag--wait">${esc(t("mode.tagOperatorWait"))}</span></span></label>
   </fieldset>
@@ -302,12 +336,17 @@ function stateLine(b: Badge): string {
 }
 
 /** バッジ本文（イベント名・カテゴリ・説明）はオンチェーンの値なので翻訳しない。 */
-export function renderBadgeCard(b: Badge, ctx: { account: string | null; pendingSignature?: boolean }): string {
+export function renderBadgeCard(
+  b: Badge,
+  ctx: { account: string | null; pendingSignature?: boolean; pendingRelay?: boolean; allowMute?: boolean; muted?: boolean },
+): string {
+  const isSupporter = b.badgeType === "supporter" && !!b.supporter;
+  const sup = b.supporter;
   const d = b.data;
-  const title = d ? d.eventName : t("card.undecodable");
+  const title = isSupporter ? t("supporter.title") : d ? d.eventName : t("card.undecodable");
   const isZeroUid = /^0x0+$/.test(b.uid);
   const revokeBtn =
-    !ctx.pendingSignature && canRevoke(b, ctx.account)
+    !ctx.pendingSignature && !isSupporter && canRevoke(b, ctx.account)
       ? `<button class="btn small danger" type="button" data-revoke-open="${b.uid}" data-revoke-kind="${b.delegatedViaProxy ? "signed" : "direct"}" ${
           b.delegatedViaProxy ? `data-revoke-sign="${b.uid}"` : `data-revoke-direct="${b.uid}"`
         }>${esc(t("card.revokeButton"))}</button>`
@@ -316,25 +355,49 @@ export function renderBadgeCard(b: Badge, ctx: { account: string | null; pending
   const exHref = b.txHash ? txUrl(b.txHash) : addressUrl(b.recipient);
   const certHtml = renderCertificateCard({
     kind: "issued",
+    badgeType: isSupporter ? "supporter" : "event",
+    supporterTier: sup?.tier,
     eventName: title,
-    category: d ? d.category : "",
+    category: isSupporter ? t("supporter.typeLabel") : d ? d.category : "",
     certNo: isZeroUid ? "LOCAL" : shortUid(b.uid),
     recipient: b.recipient,
     recipientTitle: b.recipient,
     issuedDate: fmtShortDate(b.time),
-    status: pending ? "pending" : b.status,
+    status: pending ? "pending" : isSupporter ? "valid" : b.status,
   });
+  const supporterLine =
+    isSupporter && sup
+      ? `<div class="badge-supporter-line">
+          <span>${esc(t("supporter.cardLine", {
+            amount: formatTokenAmount(sup.amountWei),
+            unit: NATIVE_SYMBOL,
+            n: sup.donationCount,
+            cumulative: formatTokenAmount(sup.cumulativeWei),
+          }))}</span>
+          <span class="badge-nonrevocable">${esc(t("supporter.nonRevocable"))}</span>
+        </div>`
+      : "";
+  const muteAction =
+    ctx.allowMute && !pending && !isZeroUid
+      ? ctx.muted
+        ? `<span class="tag tag--muted">${esc(t("mute.mutedBadge"))}</span><button class="btn small ghost" type="button" data-unmute-uid="${b.uid}">${esc(t("mute.unmute"))}</button>`
+        : `<button class="btn small ghost" type="button" data-mute-uid="${b.uid}">${esc(t("mute.hide"))}</button>`
+      : "";
+  const pendingNoteText = ctx.pendingRelay ? t("pool.pendingRelayNote") : t("card.pendingChainNote");
+
   return `
-    <article class="badge-card" data-uid="${b.uid}" data-badge-status="${pending ? "pending" : b.status}"${pending ? ' data-pending-signature="true"' : ""}>
+    <article class="badge-card${isSupporter ? " badge-card--supporter" : ""}" data-uid="${b.uid}" data-badge-type="${isSupporter ? "supporter" : "event"}" data-badge-status="${pending ? "pending" : b.status}"${pending ? ' data-pending-signature="true"' : ""}${ctx.muted ? ' data-muted="true"' : ""}>
       ${certHtml}
       <div class="badge-below">
         ${pending ? `<p class="badge-pending-note">${icon("i-clock")}${esc(t("home.issuedPendingTag"))}</p>` : ""}
-        ${d && d.description ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
-        <p class="badge-state-line">${pending ? pendingStateLine(b) : stateLine(b)}</p>
-        ${pending ? `<p class="badge-pending-chain-note" data-pending-note>${icon("i-info")}<span>${esc(t("card.pendingChainNote"))}</span></p>` : ""}
+        ${supporterLine}
+        ${!isSupporter && d && d.description ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
+        ${isSupporter ? "" : `<p class="badge-state-line">${pending ? pendingStateLine(b) : stateLine(b)}</p>`}
+        ${pending ? `<p class="badge-pending-chain-note" data-pending-note>${icon("i-info")}<span>${esc(pendingNoteText)}</span></p>` : ""}
         <div class="badge-foot">
           ${pending ? "" : `<a class="btn small" href="${esc(exHref)}" target="_blank" rel="noopener noreferrer">${esc(t("card.viewOnExplorer"))}${icon("i-ext")}</a>`}
           <span class="spacer"></span>
+          ${muteAction}
           ${revokeBtn}
         </div>
         <details class="tech"><summary>${esc(t("card.techSummary"))}</summary><div class="body">
@@ -342,12 +405,13 @@ export function renderBadgeCard(b: Badge, ctx: { account: string | null; pending
             ${isZeroUid ? "" : `<dt>${esc(t("card.uid"))}</dt><dd class="mono">${b.uid}</dd>`}
             ${b.txHash ? `<dt>${esc(t("card.issueTx"))}</dt><dd class="mono">${link(txUrl(b.txHash), b.txHash)}</dd>` : ""}
             <dt>${esc(t("card.recipient"))}</dt><dd class="mono">${esc(b.recipient)}</dd>
-            <dt>${esc(t("card.issuer"))}</dt><dd>${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd>
+            <dt>${esc(t("card.issuer"))}</dt><dd>${isSupporter ? `<span>${esc(t("supporter.issuerLabel"))}</span><br>` : ""}${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd>
+            ${isSupporter ? `<dt>${esc(t("techPool.supporterSchema"))}</dt><dd>${esc(t("supporter.schemaLabel"))}</dd><dt>${esc(t("card.statusLabel"))}</dt><dd>${esc(t("supporter.nonRevocable"))} (revocable=false)</dd>` : ""}
             <dt>${esc(t("card.issuedAt"))}</dt><dd>${esc(fmtTime(b.time))}</dd>
-            <dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>
+            ${isSupporter ? "" : `<dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>`}
             ${b.revocationTime !== 0n ? `<dt>${esc(t("card.revokedAt"))}</dt><dd>${esc(fmtTime(b.revocationTime))}</dd>` : ""}
-            <dt>${esc(t("card.statusLabel"))}</dt><dd>${pending ? "pending" : b.status}${b.revocable ? "" : " (revocable=false)"}</dd>
-            ${d ? "" : `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>`}
+            ${isSupporter ? "" : `<dt>${esc(t("card.statusLabel"))}</dt><dd>${pending ? "pending" : b.status}${b.revocable ? "" : " (revocable=false)"}</dd>`}
+            ${!isSupporter && !d ? `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>` : ""}
           </dl></div></details>
       </div>
     </article>`;
@@ -488,4 +552,67 @@ export function renderBulkCheck(p: { tx: string; busy: boolean; error?: { key: s
     </div>
     <div class="actions"><button class="btn" type="button" id="btn-batch-check" ${p.busy ? "disabled" : ""}>${p.busy ? `<span class="spin" aria-hidden="true"></span>${esc(t("bulk.checking"))}` : esc(t("bulk.checkButton"))}</button></div>
   </div></div>`;
+}
+
+
+// ---------------------------------------------------------------- Phase A: 無料枠ステータス＆バイト数カウンター
+
+export function renderPoolStatusBanner(poolState: PoolState, opts?: { showDonateLink?: boolean }): string {
+  const unit = NATIVE_SYMBOL;
+  const donateLink = opts?.showDonateLink
+    ? ` <a class="inline-link" href="#/donate">${esc(t("pool.donateLinkHint"))}</a>`
+    : "";
+  switch (poolState.availability) {
+    case "loading":
+      return `<div class="pool-banner pool-banner--loading" data-pool-status="loading" role="status" aria-live="polite">
+        <span class="spin" aria-hidden="true"></span>
+        <span>${esc(t("pool.loading"))}</span>
+      </div>`;
+    case "available": {
+      const st = poolState.status!;
+      const remain = formatTokenAmount(st.remainingTodayWei);
+      const budget = formatTokenAmount(st.budgetWei);
+      const cap = formatTokenAmount(POOL_PARAMS.maxReimbursementPerTxWei);
+      const warn = poolState.lowWarning ? `<p class="pool-banner-sub pool-banner-sub--warn">${icon("i-warn")}${esc(t("pool.lowWarning"))}</p>` : "";
+      return `<div class="pool-banner pool-banner--ok" data-pool-status="available" role="status">
+        <div class="pool-banner-head">${icon("i-check")}<strong>${esc(t("pool.available"))}</strong></div>
+        <p class="pool-banner-sub">${esc(t("pool.remaining", { remain, budget, unit }))} ・ ${esc(t("pool.perTxCap", { cap, unit }))}</p>
+        ${warn}
+      </div>`;
+    }
+    case "daily-limit":
+      return `<div class="pool-banner pool-banner--warn" data-pool-status="daily-limit" role="status">
+        <div class="pool-banner-head">${icon("i-warn")}<strong>${esc(t("pool.dailyLimit"))}</strong></div>
+        ${donateLink ? `<p class="pool-banner-sub">${donateLink}</p>` : ""}
+      </div>`;
+    case "low-balance":
+      return `<div class="pool-banner pool-banner--warn" data-pool-status="low-balance" role="status">
+        <div class="pool-banner-head">${icon("i-warn")}<strong>${esc(t("pool.lowBalance"))}</strong></div>
+        ${donateLink ? `<p class="pool-banner-sub">${donateLink}</p>` : ""}
+      </div>`;
+    case "error":
+      return `<div class="pool-banner pool-banner--neutral" data-pool-status="error" role="status">
+        <div class="pool-banner-head">${icon("i-info")}<strong>${esc(t("pool.loadFailed"))}</strong></div>
+      </div>`;
+  }
+}
+
+export function renderByteCounter(st: ByteCountStatus, directMode: boolean): string {
+  const cls =
+    st.level === "over"
+      ? "byte-counter byte-counter--over"
+      : st.level === "warn"
+        ? "byte-counter byte-counter--warn"
+        : "byte-counter";
+  const msg =
+    st.level === "over"
+      ? t("pool.bytesOver", { over: st.overBy })
+      : st.level === "warn"
+        ? t("pool.bytesWarn", { bytes: st.bytes, rest: st.remaining })
+        : t("pool.bytes", { bytes: st.bytes });
+  const hint = directMode ? t("pool.bytesDirectNote") : t("pool.bytesHint");
+  return `<div class="${cls}" id="byte-counter" data-bytes="${st.bytes}" data-byte-level="${st.level}">
+    <p class="byte-counter-main" aria-live="polite">${st.level === "over" ? icon("i-warn") : ""}${esc(msg)}</p>
+    <p class="hint">${esc(hint)}</p>
+  </div>`;
 }

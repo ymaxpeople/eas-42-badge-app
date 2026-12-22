@@ -1,16 +1,21 @@
 import { defineChain, type Address, type Chain, type Hex } from "viem";
 
 /**
- * 42 Chain テストネット（EVM chainId 421018001）専用の設定。
- * このアプリはテストネットのみを対象とし、メインネットの設定は持たない。
+ * 42 Chain テストネット（EVM chainId 421018001）専用の設定（メインネット移行 Phase A）。
+ * 将来メインネット（421018）へ切り替える際は NATIVE_SYMBOL やコントラクトアドレスを切替可能にする。
  *
  * 出典:
  * - EAS 3 コントラクト: /workspace/eas-42/deploy-out/testnet/addresses.json（eas-contracts e6e9702, Semver 1.4.0）
- * - スキーマ UID / スキーマ文字列: 2026-12-08 JST に SchemaRegistry.getSchema を RPC で読み取り
- * - EIP712Proxy のドメイン (name="EIP712Proxy", version="1.4.0"): 同日に getName()/version()/eip712Domain() を RPC で読み取り
+ * - イベントバッジスキーマ UID: 2026-12-08 JST に SchemaRegistry.getSchema を RPC で読み取り
+ * - サポータースキーマ UID / OwnerlessDonationRelayPool: 2026-12-22 JST にテストネットへデプロイ・検証済み
  */
 export const TESTNET_CHAIN_ID = 421018001;
 export const TESTNET_CHAIN_ID_HEX = "0x19183991" as const;
+export const MAINNET_CHAIN_ID = 421018;
+
+/** Phase A はテストネットのみのため単位は TEST42。メインネット切替時は "42" にする。 */
+export const NATIVE_SYMBOL = "TEST42" as const;
+export const IS_MAINNET = false;
 
 export const RPC_URLS = ["https://evm-rpc-testnet.infinitedrive.xyz"] as const;
 export const EXPLORER_URL = "https://testnet-scan.infinitedrive.xyz";
@@ -24,6 +29,16 @@ export const BADGE_SCHEMA_UID =
   "0x6fcfbd6e5d89582d2b56649925660fa75009b904b5876782711295ad48947610" as Hex;
 export const BADGE_SCHEMA_STRING = "string eventName,string category,string description";
 
+/** Phase A サポーターバッジスキーマ（取り消し不可、言語非依存の数値のみ）。 */
+export const SUPPORTER_SCHEMA_UID =
+  "0x01fbd1808750e06c57e9b6aee087e2c08bc065c716e71e27e4ae1e703ad76b82" as Hex;
+export const SUPPORTER_SCHEMA_STRING =
+  "uint8 tier,uint256 amountWei,uint32 donationCount,uint256 cumulativeWei";
+
+/** Phase A 所有者なし寄付＆ガス代補助プール（V1・テストネット）。 */
+export const OWNERLESS_POOL_ADDRESS =
+  "0x5629df1A14381CD5205d35989D84154Dc384EdB9" as Address;
+
 /** EAS コントラクトのデプロイブロック（作成 tx 0x1415abfe…c27e, 2026-12-07 23:18 JST）。ログ走査の開始点。 */
 export const EAS_DEPLOY_BLOCK = 4_996_434n;
 
@@ -33,7 +48,7 @@ export const RPC_LOG_RANGE_LIMIT = 10_000n;
 export const testnetChain: Chain = defineChain({
   id: TESTNET_CHAIN_ID,
   name: "Infinite Drive Testnet",
-  nativeCurrency: { name: "Test 42", symbol: "TEST42", decimals: 18 },
+  nativeCurrency: { name: "Test 42", symbol: NATIVE_SYMBOL, decimals: 18 },
   rpcUrls: { default: { http: [...RPC_URLS] } },
   blockExplorers: { default: { name: "Infinite Drive Testnet Scan", url: EXPLORER_URL } },
 });
@@ -41,7 +56,7 @@ export const testnetChain: Chain = defineChain({
 export const walletAddChainParams = {
   chainId: TESTNET_CHAIN_ID_HEX,
   chainName: "Infinite Drive Testnet",
-  nativeCurrency: { name: "Test 42", symbol: "TEST42", decimals: 18 },
+  nativeCurrency: { name: "Test 42", symbol: NATIVE_SYMBOL, decimals: 18 },
   rpcUrls: [...RPC_URLS],
   blockExplorerUrls: [EXPLORER_URL],
 };
