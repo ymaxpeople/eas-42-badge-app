@@ -10,7 +10,7 @@ export const en = {
   lang: {
     groupLabel: "Display language",
     changed: "Display language changed to English",
-    name: { ja: "日本語", en: "English", es: "Español" },
+    name: { ja: "日本語", en: "EN", es: "ES", "zh-CN": "中文" },
   },
 
   env: {
@@ -24,8 +24,9 @@ export const en = {
 
   tabs: {
     label: "Screens",
-    issue: "Issue a badge",
-    view: "View & revoke badges",
+    home: "Home",
+    issue: "Issue",
+    view: "View",
   },
 
   wallet: {
@@ -36,6 +37,8 @@ export const en = {
     wrongNetwork: "Wrong network",
     copyConnected: "Copy connected address",
     copyAddress: "Copy address",
+    networkName: "42 Chain Testnet",
+    connectedStatus: "Connected {addr} · {network}",
   },
 
   banner: {
@@ -203,12 +206,15 @@ export const en = {
     filterAll: "All",
     noneInFilter: "There are no badges with this status.",
     connectToRevokeHint: "Connect your wallet to revoke badges you issued.",
+    loading: "Loading badges",
   },
 
   status: {
     valid: "Valid",
     expired: "Expired",
     revoked: "Revoked",
+    pending: "Pending send",
+    preview: "Preview",
   },
 
   card: {
@@ -232,6 +238,10 @@ export const en = {
     revokedAt: "Revoked at",
     statusLabel: "Status",
     rawData: "Raw data",
+    pendingSignedAt: "Signed: {time}",
+    pendingExpiryNone: "Expiration set: none",
+    pendingExpiryAt: "Expiration set: {time}",
+    pendingChainNote: "Not recorded on the blockchain yet. It will appear on-chain after the operator submits the signed attestation, and can then be checked on the explorer.",
   },
 
   revoke: {
@@ -377,15 +387,71 @@ export const en = {
     notConnected: "Not connected",
   },
 
+  home: {
+    heroTitle: "Turn attendance into verifiable badges.",
+    heroLead: "Record event participation on the 42 Chain Testnet with EAS so anyone can verify it.",
+    searchLabel: "Check badges by address (no wallet needed)",
+    searchPlaceholder: "Enter an address starting with 0x",
+    searchButton: "Check",
+    sampleSectionTitle: "Sample badge",
+    sampleCaption: "This is a sample display, not an actual on-chain badge.",
+    issueCtaTitle: "Issue a badge",
+    issueCtaLead: "Connecting a wallet is required to issue badges.",
+    issueCtaButton: "Connect wallet to issue",
+    actionIssue: "Issue a badge",
+    actionView: "Check badges",
+    receivedTitle: "Received badges",
+    receivedEmpty: "There are no badges for this address yet.",
+    receivedEmptyAction: "Check another address",
+    receivedEmptyIssue: "Issue a badge",
+    receivedError: "Could not load the badge list. Please check your network connection.",
+    receivedRetry: "Reload",
+    issuedTitle: "Issued badges",
+    issuedLead: "Shows direct on-chain issuances and records issued or signed on this device.",
+    issuedEmpty: "No badges issued from this address yet.",
+    issuedEmptyAction: "Issue a badge",
+    issuedError: "Could not load issued badges. Please check your network connection.",
+    issuedRetry: "Reload",
+    issuedPendingTag: "Signed · awaiting operator relay (device record)",
+    loadingBadges: "Loading badges",
+  },
+
+  cert: {
+    brand: "42 Badge",
+    testnet: "Testnet",
+    sample: "Sample",
+    preview: "Preview",
+    sampleCategory: "Sample category",
+    sampleEvent: "Autumn Study Session",
+    recipient: "Recipient",
+    issuedDate: "Issued",
+    status: "Status",
+  },
+
+  presubmit: {
+    title: "Before you submit",
+    payerDirect: "Gas fee is paid by the issuer.",
+    payerSigned: "No gas fee required (submitted by the operator).",
+    estimate: "Estimated gas fee: ~{fee} TEST42",
+    estimateUnavailable: "Estimated gas fee: could not estimate",
+    estimateLoading: "Estimated gas fee: estimating…",
+    estimatePending: "Estimated gas fee: will appear once required fields are filled",
+    noTransfer: "No token transfer amount (this records an attestation).",
+    onFailDirect: "If it fails, no badge record is created (gas may still be consumed).",
+    onFailSigned: "Signing alone does not complete issuance. If it fails, no record is created.",
+    bulkSummaryDirect: "{n} recipients (max {max} per batch) · 1 wallet approval.",
+    bulkSummarySigned: "{n} recipients (max {max} per batch) · {n} signatures required (1 per recipient).",
+  },
   footer: {
     localOnly: "Local-only tool · Does not connect to mainnet",
   },
 
   error: {
     rejectedTitle: "Rejected in the wallet",
-    rejectedBody: "The operation was cancelled. Please try again.",
+    rejectedBody: "The operation was cancelled in your wallet. No record was changed. Please try again if needed.",
     insufficientTitle: "Not enough gas (TEST42)",
     insufficientBody: "This wallet does not have enough gas to send the transaction. With the signature-only mode, you can ask the operator to submit it without paying gas.",
+    insufficientFaucet: "You can get testnet TEST42 from a community faucet such as https://testnet-faucet.xenia88.xyz/ (not part of the official documentation).",
     switchToSigned: "Switch to signature-only mode",
     alreadyRevokedTitle: "Already revoked",
     alreadyRevokedBody: "The list has been refreshed.",
@@ -400,7 +466,7 @@ export const en = {
     networkTitle: "Connection failed",
     networkBody: "Please check your network connection and try again.",
     genericTitle: "Something went wrong",
-    genericBody: "Please try again. If the problem continues, share the error details with the operator.",
+    genericBody: "The cause could not be determined. Please try again, and if the problem continues, share the error details with the operator.",
     resumeWalletMismatchTitle: "Cannot resume",
     resumeWalletMismatchBody: "The wallet that started signing ({signer}) is different from the connected wallet ({current}). Switch back to the wallet that started signing.",
     notConnected: "The wallet is not connected.",

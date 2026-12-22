@@ -1,38 +1,54 @@
 /**
- * 多言語対応のランタイム（下書き）。アプリでは src/i18n.ts に置く想定。
- *  - 言語: ja / en / es
+ * 多言語対応のランタイム（4言語: ja / en / es / zh-CN）。
  *  - 初期言語: localStorage → navigator.languages → "ja"
- *  - 辞書は静的 import（3言語とも小さいため遅延読み込みしない。初回描画のちらつきを避ける）
+ *  - 中国語（zh / zh-CN / zh-Hans など）は "zh-CN" に割り当てる
+ *  - 辞書は静的 import（初回描画のちらつきを避ける）
+ *  - 中国語用 Web フォント（Noto Sans SC / Noto Serif SC）は zh-CN 表示時のみ動的に読み込む
  */
 import { ja, type Messages } from "./locales/ja";
 import { en } from "./locales/en";
 import { es } from "./locales/es";
+import { zhCN } from "./locales/zh-CN";
 
-export const LANGS = ["ja", "en", "es"] as const;
+export const LANGS = ["ja", "en", "es", "zh-CN"] as const;
 export type Lang = (typeof LANGS)[number];
 
-const DICTS: Record<Lang, Messages> = { ja, en, es };
+const DICTS: Record<Lang, Messages> = { ja, en, es, "zh-CN": zhCN };
 
 /** Intl に渡すロケール。スペイン語は地域差の少ない中立形として es-419 を使う。 */
-const INTL_LOCALE: Record<Lang, string> = { ja: "ja-JP", en: "en-US", es: "es-419" };
+const INTL_LOCALE: Record<Lang, string> = { ja: "ja-JP", en: "en-US", es: "es-419", "zh-CN": "zh-CN" };
 
 export const STORAGE_KEY = "eas42.lang";
 const DEFAULT_LANG: Lang = "ja";
 
-const isLang = (v: unknown): v is Lang => typeof v === "string" && (LANGS as readonly string[]).includes(v);
+const ZH_FONT_LINK_ID = "font-zh-sc";
+const ZH_FONT_URL =
+  "https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@500;600;700&display=swap";
 
-/** localStorage → navigator.languages（先頭から "ja"/"en"/"es" に前方一致するもの）→ "ja" */
+export const isLang = (v: unknown): v is Lang => typeof v === "string" && (LANGS as readonly string[]).includes(v);
+
+function matchLangTag(tag: string | undefined): Lang | null {
+  if (!tag) return null;
+  const lower = tag.trim().toLowerCase();
+  if (lower === "zh" || lower.startsWith("zh-")) return "zh-CN";
+  const base = lower.split("-")[0];
+  if (isLang(base)) return base;
+  return null;
+}
+
+/** localStorage → navigator.languages（先頭から ja/en/es/zh に一致するもの）→ "ja" */
 export function detectLang(): Lang {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (isLang(saved)) return saved;
+    if (saved && saved.toLowerCase() === "zh") return "zh-CN";
   } catch {
     /* プライベートモード等で localStorage が使えない場合は無視 */
   }
   const prefs = typeof navigator !== "undefined" ? [...(navigator.languages ?? []), navigator.language] : [];
   for (const p of prefs) {
-    const base = (p ?? "").toLowerCase().split("-")[0];
-    if (isLang(base)) return base;
+    const m = matchLangTag(p);
+    if (m) return m;
   }
   return DEFAULT_LANG;
 }
@@ -43,19 +59,29 @@ const listeners = new Set<(lang: Lang) => void>();
 export const getLang = (): Lang => current;
 export const getMessages = (): Messages => DICTS[current];
 
+function ensureZhFonts(): void {
+  if (typeof document === "undefined" || !document.head) return;
+  if (document.getElementById(ZH_FONT_LINK_ID)) return;
+  const link = document.createElement("link");
+  link.id = ZH_FONT_LINK_ID;
+  link.rel = "stylesheet";
+  link.href = ZH_FONT_URL;
+  document.head.appendChild(link);
+}
+
 /** <html lang> と <title>/<meta description> を現在の言語に合わせる。 */
 export function applyDocumentLang(): void {
   if (typeof document === "undefined") return; // テスト（Node）用
   document.documentElement.lang = current;
+  if (current === "zh-CN") ensureZhFonts();
   const m = getMessages();
   document.title = m.meta.title;
   document.querySelector('meta[name="description"]')?.setAttribute("content", m.meta.description);
 }
 
-/** 言語を切り替える。persist=true のときだけ localStorage に保存（ユーザーが明示的に選んだ場合）。 */
+/** 言語を切り替える。persist=true はスイッチャー操作時のみ（起動時の自動判定では保存しない）。 */
 export function setLang(next: Lang, persist = true): void {
-  if (!isLang(next) || next === current) return;
-  current = next;
+  if (!isLang(next)) return;
   if (persist) {
     try {
       localStorage.setItem(STORAGE_KEY, next);
@@ -63,8 +89,10 @@ export function setLang(next: Lang, persist = true): void {
       /* ignore */
     }
   }
+  const changed = next !== current;
+  current = next;
   applyDocumentLang();
-  listeners.forEach((fn) => fn(current));
+  if (changed) for (const fn of listeners) fn(next);
 }
 
 export function onLangChange(fn: (lang: Lang) => void): () => void {
@@ -72,97 +100,101 @@ export function onLangChange(fn: (lang: Lang) => void): () => void {
   return () => listeners.delete(fn);
 }
 
-// ---------------------------------------------------------------- t()
+// ---- 文字列の取得と差し込み ----
 
-type Vars = Record<string, string | number | bigint>;
-
-function lookup(dict: unknown, key: string): unknown {
-  return key.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), dict);
+function escHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-const escHtml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function lookup(dict: unknown, key: string): unknown {
+  let cur: unknown = dict;
+  for (const part of key.split(".")) {
+    if (cur && typeof cur === "object" && part in cur) cur = (cur as Record<string, unknown>)[part];
+    else return undefined;
+  }
+  return cur;
+}
 
-function interpolate(tpl: string, vars?: Vars): string {
-  if (!vars) return tpl;
-  return tpl.replace(/\{(\w+)(:html)?\}/g, (whole, name: string, html?: string) => {
-    if (!(name in vars)) return whole;
-    const v = String(vars[name]);
-    return html ? v : escHtml(v);
+function interpolate(tmpl: string, vars?: Record<string, string | number>): string {
+  if (!vars) return tmpl;
+  return tmpl.replace(/\{(\w+)(:html)?\}/g, (m, k: string, raw?: string) => {
+    if (!(k in vars)) return m;
+    const v = String(vars[k]);
+    return raw ? v : escHtml(v);
   });
 }
 
-/**
- * キー（"issue.eventLabel" のようなドット区切り）で現在言語の文言を返す。
- * 欠落時は ja にフォールバックし、それも無ければキー自身を返す（画面が空白にならない）。
- */
-export function t(key: string, vars?: Vars): string {
-  let v = lookup(DICTS[current], key);
-  if (typeof v !== "string" && current !== "ja") {
-    v = lookup(ja, key);
-    if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) console.warn(`[i18n] missing "${key}" in ${current}`);
-  }
-  if (typeof v !== "string") {
-    if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) console.warn(`[i18n] unknown key "${key}"`);
-    return key;
-  }
-  return interpolate(v, vars);
+/** ドット区切りのキー（例: "view.notFoundTitle"）から現在の言語の文字列を取得する。 */
+export function t(key: string, vars?: Record<string, string | number>): string {
+  const v = lookup(DICTS[current], key) ?? lookup(DICTS[DEFAULT_LANG], key);
+  return typeof v === "string" ? interpolate(v, vars) : key;
 }
 
-/** 複数形。Intl.PluralRules の結果（one/other）に対応するキーを選ぶ。ja は常に other。 */
-export function tp(base: string, n: number, vars?: Vars): string {
-  const cat = new Intl.PluralRules(INTL_LOCALE[current]).select(n);
-  const key = lookup(DICTS[current], `${base}.${cat}`) !== undefined ? `${base}.${cat}` : `${base}.other`;
-  return t(key, { n, ...vars });
+/** 複数形対応（one / other）。例: tp("view.summary", n, { valid, expired, revoked })。n は自動で {n} に入る。 */
+export function tp(key: string, n: number, vars?: Record<string, string | number>): string {
+  const rule = new Intl.PluralRules(INTL_LOCALE[current]).select(n);
+  const form = rule === "one" ? "one" : "other";
+  return t(`${key}.${form}`, { n, ...vars });
 }
 
-// ---------------------------------------------------------------- 日時（常に JST、末尾に "JST"）
+// ---- 日時の整形 ----
 
 const TZ = "Asia/Tokyo";
-const TZ_LABEL = "JST"; // 3言語共通。Intl の short 名は en/es で "GMT+9" になるため使わない。
+const TZ_LABEL = "JST";
 
 /**
  * Unix 秒 → 各言語の日時 + " JST"。0 は "—"。
- *  ja: 2026/12/08 12:36 JST（従来どおり）
+ *  ja / zh-CN: 2026/12/08 12:36 JST
  *  en: Dec 8, 2026, 12:36 JST
  *  es: 8 dic 2026, 12:36 JST
- * 月名を使うのは 12/08 と 08/12 の取り違えを防ぐため。
  */
 export function fmtTime(ts: bigint | number): string {
   if (ts === 0n || ts === 0) return t("common.none");
   const lang = current;
+  const numericMonth = lang === "ja" || lang === "zh-CN";
   const parts = new Intl.DateTimeFormat(INTL_LOCALE[lang], {
     timeZone: TZ,
     year: "numeric",
-    month: lang === "ja" ? "2-digit" : "short",
-    day: lang === "ja" ? "2-digit" : "numeric",
+    month: numericMonth ? "2-digit" : "short",
+    day: numericMonth ? "2-digit" : "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
   }).formatToParts(new Date(Number(ts) * 1000));
   const g = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   const hm = `${g("hour")}:${g("minute")}`;
-  const date =
-    lang === "ja"
-      ? `${g("year")}/${g("month")}/${g("day")} ${hm}`
-      : lang === "en"
-        ? `${g("month")} ${g("day")}, ${g("year")}, ${hm}`
-        : `${g("day")} ${g("month")} ${g("year")}, ${hm}`;
+  const date = numericMonth
+    ? `${g("year")}/${g("month")}/${g("day")} ${hm}`
+    : lang === "en"
+      ? `${g("month")} ${g("day")}, ${g("year")}, ${hm}`
+      : `${g("day")} ${g("month")} ${g("year")}, ${hm}`;
   return `${date} ${TZ_LABEL}`;
 }
 
-// ---------------------------------------------------------------- 言語スイッチャー
+/** Unix 秒 → 証明書カード用の短い日付（YYYY-MM-DD、言語によらず同じ数字表記）。 */
+export function fmtShortDate(sec: bigint): string {
+  if (sec === 0n) return "—";
+  const d = new Date(Number(sec) * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  if (current === "ja") {
+    const jst = new Date(d.getTime() + 9 * 3600 * 1000);
+    return `${jst.getUTCFullYear()}-${p(jst.getUTCMonth() + 1)}-${p(jst.getUTCDate())}`;
+  }
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// ---- フッターの 4 言語スイッチャー ----
 
 /**
- * ヘッダー用。ネイティブの radio を使うので、Tab で入り、←→↑↓ で選択が移る（追加のキー処理は不要）。
- * 各ラベルに lang 属性を付け、スクリーンリーダーがその言語の発音で読むようにする。国旗は使わない。
+ * フッターの 4 言語切り替え（日本語 / EN / ES / 中文）。
+ * ラジオボタン＋ラベルで作り、キーボードは Tab で入り ←→ で切り替えられる。
+ * 各ボタンに lang="..." を付けて、読み上げソフトが正しい言語で読むようにする。
  */
 export function renderLangSwitcher(): string {
-  const label = t("lang.groupLabel");
-  const items = LANGS.map(
-    (l) => `<label lang="${l}"><input class="sr-only" type="radio" name="lang" id="lang-${l}" value="${l}" data-lang="${l}" ${
-      l === current ? "checked" : ""
-    }><span>${ja.lang.name[l]}</span></label>`,
-  ).join("");
-  return `<fieldset class="lang-switch" aria-label="${escHtml(label)}">${items}</fieldset>`;
+  const names = getMessages().lang.name;
+  const items = LANGS.map((l) => {
+    const checked = l === current ? " checked" : "";
+    return `<label lang="${l}"><input class="sr-only" type="radio" name="lang" id="lang-${l}" value="${l}" data-lang="${l}"${checked}><span>${escHtml(names[l])}</span></label>`;
+  }).join("");
+  return `<fieldset class="lang-switch" aria-label="${escHtml(t("lang.groupLabel"))}">${items}</fieldset>`;
 }

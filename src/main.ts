@@ -33,11 +33,13 @@ import {
 import { buildResultsCsv, CSV_BOM, extractAttestedUids, maxBatchFor, parseBulkInput, type BulkParse } from "./bulk";
 import { MIN_EXPIRY_MARGIN_SEC, expiryInputFromPreset, parseExpiration, type ExpiryErrorCode, type ExpiryPreset } from "./expiry";
 import { AppError } from "./errors";
-import { applyDocumentLang, fmtTime, onLangChange, renderLangSwitcher, setLang, t, tp, type Lang } from "./i18n";
+import { applyDocumentLang, fmtTime, isLang, onLangChange, renderLangSwitcher, setLang, t, tp, type Lang } from "./i18n";
 import { applyTheme, renderThemeSwitch, type Theme } from "./theme";
 import { previewExpiry, renderBadgePreview, type PreviewModel } from "./preview";
 import { readProxyDomain } from "./proxyDomain";
-import { loadBadges, makePublicClient, type Badge } from "./badges";
+import { loadBadges, loadIssuedBadges, makePublicClient, type Badge } from "./badges";
+import { renderCertSkeleton, renderSampleCertificateCard } from "./cert";
+import { mergeIssuedBadges, readIssuedHistory, recordIssuedBadge, type IssuedBadgeItem } from "./history";
 import {
   classifyError,
   countByStatus,
@@ -133,7 +135,7 @@ const state = {
   connectError: null as ConnectError | null,
   balance: null as bigint | null,
   modeTouched: false,
-  tab: (location.hash.startsWith("#/view") ? "view" : "issue") as "issue" | "view",
+  tab: (location.hash.startsWith("#/view") ? "view" : location.hash.startsWith("#/issue") ? "issue" : "home") as "home" | "issue" | "view",
   mode: "A" as "A" | "B",
   proxyDomain: null as ProxyDomain | null,
   schemaOk: null as boolean | null,
@@ -168,6 +170,13 @@ const state = {
     source: null as ViewSource | null,
     filter: "all" as FilterKey,
     notice: null as ViewNotice | null,
+  },
+  home: {
+    searchAddr: "",
+    searchErr: null as string | null,
+    loadedFor: null as Address | null,
+    received: { loading: false, loaded: false, badges: [] as Badge[], error: null as unknown },
+    issued: { loading: false, loaded: false, items: [] as IssuedBadgeItem[], error: null as unknown },
   },
   rv: null as RevokeModel | null,
 };
@@ -251,34 +260,184 @@ function render(focusId?: string) {
   // 全置換の前に、入力中の値を state に退避する（フォームの文字が消えないように）
   readIssueForm();
   if ($("v-address")) state.view.address = fieldVal("v-address");
+  if ($("home-address")) state.home.searchAddr = fieldVal("home-address");
+  const navBtn = (id: "home" | "issue" | "view", labelKey: string) =>
+    `<button class="nav-item" type="button" id="tab-${id}" data-tab="${id}"${state.tab === id ? ' aria-current="page"' : ""}>${esc(t(labelKey))}</button>`;
   app.innerHTML = `
     <div class="env-banner">${icon("i-info")}${esc(t("env.banner"))}</div>
     <div class="app">
       <header class="top">
         <div class="brand">
-          <span class="mark" aria-hidden="true">42</span>
-          <div>
-            <h1>${esc(t("header.title"))}</h1>
-            <p class="sub">${esc(t("header.sub"))}</p>
-          </div>
+          <a href="#/" class="brand-link" data-tab="home"><h1>${esc(t("header.title"))}</h1></a>
         </div>
         <div class="header-actions">
           <div class="wallet-box" id="wallet">${renderWallet()}</div>
           ${renderThemeSwitch()}
         </div>
       </header>
-      <div id="banners">${renderBanners()}</div>
-      <nav class="tabs" role="tablist" aria-label="${esc(t("tabs.label"))}">
-        <button class="tab" type="button" role="tab" id="tab-issue" aria-selected="${state.tab === "issue"}" aria-controls="main" tabindex="${state.tab === "issue" ? 0 : -1}" data-tab="issue">${esc(t("tabs.issue"))}</button>
-        <button class="tab" type="button" role="tab" id="tab-view" aria-selected="${state.tab === "view"}" aria-controls="main" tabindex="${state.tab === "view" ? 0 : -1}" data-tab="view">${esc(t("tabs.view"))}</button>
+      <nav class="nav-bar" aria-label="${esc(t("tabs.label"))}">
+        ${navBtn("home", "tabs.home")}
+        ${navBtn("issue", "tabs.issue")}
+        ${navBtn("view", "tabs.view")}
       </nav>
-      <main id="main" role="tabpanel" aria-labelledby="tab-${state.tab}">${state.tab === "issue" ? renderIssue() : renderView()}</main>
+      <div id="banners">${renderBanners()}</div>
+      <main id="main">${state.tab === "home" ? renderHome() : state.tab === "issue" ? renderIssue() : renderView()}</main>
       ${renderTech()}
       <footer class="footer">${renderLangSwitcher()}<p>${esc(t("footer.localOnly"))}</p></footer>
     </div>`;
-  if (state.tab === "issue") syncBulkLock(); // syncIssue() も内部で呼ぶ
-  else syncView();
+  if (state.tab === "issue") {
+    syncBulkLock(); // syncIssue() も内部で呼ぶ
+    scheduleFeeEstimate(50);
+  }
+  else if (state.tab === "view") syncView();
   if (focusId) $(focusId)?.focus();
+}
+
+// ================================================================ ホーム
+
+function renderHomeReceived(): string {
+  const r = state.home.received;
+  if (r.loading) return renderCertSkeleton(2);
+  if (r.error) {
+    return `${renderNotice("danger", t("home.receivedError"), esc(friendlyError(r.error).body))}<div class="actions"><button class="btn" type="button" data-action="retry-home-received">${esc(t("home.receivedRetry"))}</button></div>`;
+  }
+  if (!r.loaded || r.badges.length === 0) {
+    return `<div class="empty-box"><p class="hint">${esc(t("home.receivedEmpty"))}</p><div class="actions"><a class="btn small primary" href="#/issue" data-tab="issue">${esc(t("home.receivedEmptyIssue"))}</a><button class="btn small" type="button" data-tab="view">${esc(t("home.receivedEmptyAction"))}</button></div></div>`;
+  }
+  return `<div class="badge-list">${r.badges.map((b) => renderBadgeCard(b, { account: state.account })).join("")}</div>`;
+}
+
+function renderHomeIssued(): string {
+  const s = state.home.issued;
+  if (s.loading) return renderCertSkeleton(2);
+  if (s.error) {
+    return `${renderNotice("danger", t("home.issuedError"), esc(friendlyError(s.error).body))}<div class="actions"><button class="btn" type="button" data-action="retry-home-issued">${esc(t("home.issuedRetry"))}</button></div>`;
+  }
+  if (!s.loaded || s.items.length === 0) {
+    return `<div class="empty-box"><p class="hint">${esc(t("home.issuedEmpty"))}</p><div class="actions"><button class="btn small" type="button" data-tab="issue">${esc(t("home.issuedEmptyAction"))}</button></div></div>`;
+  }
+  return `<div class="badge-list">${s.items.map((it) => renderBadgeCard(it.badge, { account: state.account, pendingSignature: it.pendingSignature })).join("")}</div>`;
+}
+
+function renderHome(): string {
+  if (!state.account) {
+    const err = state.home.searchErr;
+    return `
+      <section class="home-hero">
+        <h2 class="home-title">${esc(t("home.heroTitle"))}</h2>
+        <p class="home-lead">${esc(t("home.heroLead"))}</p>
+      </section>
+      <section class="home-sec" aria-labelledby="h-home-search">
+        <div class="field full" data-field="home-addr" data-invalid="${err ? "true" : "false"}">
+          <label id="h-home-search" for="home-address">${esc(t("home.searchLabel"))}</label>
+          <div class="home-search-row">
+            <input id="home-address" type="text" class="mono" value="${esc(state.home.searchAddr)}" placeholder="${esc(t("home.searchPlaceholder"))}" autocomplete="off" spellcheck="false" />
+            <button class="btn primary" type="button" id="btn-home-search">${esc(t("home.searchButton"))}</button>
+          </div>
+          <div class="field-msg" id="m-home-address">${err ? `${icon("i-warn")}<span class="msg">${esc(err)}</span>` : ""}</div>
+        </div>
+      </section>
+      <section class="home-sec" aria-labelledby="h-home-sample">
+        <h3 class="sec-h" id="h-home-sample">${esc(t("home.sampleSectionTitle"))}</h3>
+        ${renderSampleCertificateCard()}
+        <p class="hint home-sample-cap">${esc(t("home.sampleCaption"))}</p>
+      </section>
+      <section class="home-sec home-cta" aria-labelledby="h-home-issue">
+        <h3 class="sec-h" id="h-home-issue">${esc(t("home.issueCtaTitle"))}</h3>
+        <p class="hint">${esc(t("home.issueCtaLead"))}</p>
+        <div class="actions">
+          <button class="btn primary" type="button" data-action="connect-to-issue">${esc(t("home.issueCtaButton"))}</button>
+        </div>
+      </section>`;
+  }
+  const connStatus = wrongNetwork()
+    ? ""
+    : `<div class="home-conn"><span class="dot" aria-hidden="true"></span><span>${esc(t("wallet.connectedStatus", { addr: short(state.account), network: t("wallet.networkName") }))}</span></div>`;
+  return `
+    <section class="home-sec">
+      ${connStatus}
+      <div class="home-actions">
+        <button class="btn primary" type="button" data-tab="issue">${esc(t("home.actionIssue"))}</button>
+        <button class="btn" type="button" data-tab="view">${esc(t("home.actionView"))}</button>
+      </div>
+    </section>
+    <section class="home-sec" aria-labelledby="h-home-received">
+      <h2 class="sec-h" id="h-home-received">${esc(t("home.receivedTitle"))}</h2>
+      <div id="home-received">${renderHomeReceived()}</div>
+    </section>
+    <section class="home-sec" aria-labelledby="h-home-issued">
+      <h2 class="sec-h" id="h-home-issued">${esc(t("home.issuedTitle"))}</h2>
+      <p class="hint" style="margin:0 0 10px">${esc(t("home.issuedLead"))}</p>
+      <div id="home-issued">${renderHomeIssued()}</div>
+    </section>`;
+}
+
+function updateHomeSections() {
+  const rec = $("home-received");
+  if (rec) rec.innerHTML = renderHomeReceived();
+  const iss = $("home-issued");
+  if (iss) iss.innerHTML = renderHomeIssued();
+}
+
+async function loadHomeReceived() {
+  const account = state.account;
+  if (!account) return;
+  state.home.received = { loading: true, loaded: false, badges: [], error: null };
+  updateHomeSections();
+  try {
+    const res = await loadBadges(account, publicClient);
+    if (state.account?.toLowerCase() !== account.toLowerCase()) return;
+    state.home.received = { loading: false, loaded: true, badges: res.badges, error: null };
+  } catch (err) {
+    if (state.account?.toLowerCase() !== account.toLowerCase()) return;
+    state.home.received = { loading: false, loaded: false, badges: [], error: err };
+  }
+  updateHomeSections();
+}
+
+async function loadHomeIssued() {
+  const account = state.account;
+  if (!account) return;
+  state.home.issued = { loading: true, loaded: false, items: [], error: null };
+  updateHomeSections();
+  try {
+    const res = await loadIssuedBadges(account, publicClient);
+    if (state.account?.toLowerCase() !== account.toLowerCase()) return;
+    const merged = mergeIssuedBadges(res.badges, readIssuedHistory(account));
+    state.home.issued = { loading: false, loaded: true, items: merged, error: null };
+  } catch (err) {
+    if (state.account?.toLowerCase() !== account.toLowerCase()) return;
+    state.home.issued = { loading: false, loaded: false, items: [], error: err };
+  }
+  updateHomeSections();
+}
+
+function ensureHomeLoaded() {
+  if (!state.account) {
+    state.home.loadedFor = null;
+    return;
+  }
+  if (state.home.loadedFor?.toLowerCase() === state.account.toLowerCase()) return;
+  state.home.loadedFor = state.account;
+  void loadHomeReceived();
+  void loadHomeIssued();
+}
+
+function doHomeSearch() {
+  const raw = ($("home-address") ? fieldVal("home-address") : state.home.searchAddr).trim();
+  state.home.searchAddr = raw;
+  if (!isAddress(raw, { strict: false })) {
+    state.home.searchErr = t("issue.errAddressInvalid");
+    render("home-address");
+    return;
+  }
+  state.home.searchErr = null;
+  const addr = getAddress(raw);
+  state.view.address = addr;
+  state.tab = "view";
+  history.replaceState(null, "", `#/view/${addr}`);
+  render();
+  void doSearch();
 }
 
 function renderWallet(): string {
@@ -401,12 +560,141 @@ function renderIssue(): string {
       ${state.rcpt === "bulk" ? `<div id="bulk-mode-notice">${renderBulkModeNotice()}</div>` : ""}
       ${state.mode === "B" ? renderDeadlineSelect({ id: "sel-deadline", days: state.deadlineDays }) : ""}
 
+      ${renderPreSubmit()}
       <div class="actions sticky">
         <button class="btn primary" type="button" id="${state.mode === "A" ? "btn-attest" : "btn-sign"}" data-run-issue></button>
         <span class="hint" id="why"></span>
       </div>
       <div id="issue-result" aria-live="polite">${renderIssueOut(state.issue.out)}</div>
     </section>`;
+}
+
+/**
+ * 直接送信（モード A）のガス代見込み。入力がそろうと eth_estimateGas（simulateContract 経由）と eth_gasPrice から
+ * 「ガス使用量 × ガス価格」を計算して表示する。見積もれないときは「見積もれませんでした」。
+ */
+type FeeEstimate = { key: string; status: "loading" | "ok" | "unavailable"; fee?: bigint };
+let feeEstimate: FeeEstimate | null = null;
+let feeEstimateTimer: number | undefined;
+let feeEstimateSeq = 0;
+
+type EstimatePlan =
+  | { kind: "none" }
+  | { kind: "incomplete" }
+  | { kind: "ready"; key: string; run: (account: Address) => Promise<bigint> };
+
+function estimatePlan(): EstimatePlan {
+  if (state.tab !== "issue" || state.mode !== "A") return { kind: "none" };
+  if (!state.account || wrongNetwork()) return { kind: "none" };
+  const f = { eventName: issueForm.eventName, category: issueForm.category, description: issueForm.description, recipient: issueForm.recipient };
+  if (!f.eventName.trim() || !f.category.trim()) return { kind: "incomplete" };
+  const { preset, custom } = state.issue;
+  if (preset === "custom" && custom.trim() === "") return { kind: "incomplete" };
+  const ex = parseExpiration(expiryInputFromPreset(preset, custom), nowSec());
+  if (!ex.ok) return { kind: "incomplete" };
+  const expirationTime = ex.expirationTime;
+  const data = encodeBadgeData({ eventName: f.eventName.trim(), category: f.category.trim(), description: f.description.trim() });
+  const acct = state.account;
+  if (state.rcpt === "bulk") {
+    const bp = bulkParse();
+    if (bp.valid.length === 0 || bp.batchError) return { kind: "incomplete" };
+    const recipients = bp.valid;
+    const request = { schema: BADGE_SCHEMA_UID, data: recipients.map((recipient) => ({ recipient, expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n })) } as const;
+    return {
+      kind: "ready",
+      key: JSON.stringify(["bulk", acct, data, expirationTime.toString(), recipients]),
+      run: (account) => publicClient.estimateContractGas({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "multiAttest", args: [[request]] }),
+    };
+  }
+  if (!isAddress(f.recipient.trim(), { strict: false })) return { kind: "incomplete" };
+  const recipient = getAddress(f.recipient.trim());
+  const request = { schema: BADGE_SCHEMA_UID, data: { recipient, expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n } } as const;
+  return {
+    kind: "ready",
+    key: JSON.stringify(["single", acct, data, expirationTime.toString(), recipient]),
+    run: async (account) => {
+      return publicClient.estimateContractGas({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "attest", args: [request] });
+    },
+  };
+}
+
+function presubmitEstimateState(): string {
+  if (!state.account) return "pending";
+  const plan = estimatePlan();
+  if (plan.kind !== "ready") return plan.kind === "incomplete" ? "pending" : "unavailable";
+  if (feeEstimate?.key === plan.key) return feeEstimate.status;
+  return "loading";
+}
+
+function presubmitEstimateText(): string {
+  if (!state.account) return t("presubmit.estimatePending");
+  const st = presubmitEstimateState();
+  if (st === "pending") return t("presubmit.estimatePending");
+  if (st === "loading") return t("presubmit.estimateLoading");
+  if (st === "ok" && feeEstimate?.fee !== undefined) return t("presubmit.estimate", { fee: formatEther(feeEstimate.fee) });
+  return t("presubmit.estimateUnavailable");
+}
+
+function updatePresubmitEstimateDom() {
+  const li = document.getElementById("presubmit-est");
+  if (!li) return;
+  li.textContent = presubmitEstimateText();
+  li.dataset.estimate = presubmitEstimateState();
+}
+
+/** 入力変更後に少し待ってから見積もる（連続入力で RPC を叩きすぎない）。 */
+function scheduleFeeEstimate(delay = 400) {
+  if (state.tab !== "issue" || state.mode !== "A") return;
+  window.clearTimeout(feeEstimateTimer);
+  feeEstimateTimer = window.setTimeout(() => void runFeeEstimate(), delay);
+}
+
+async function runFeeEstimate() {
+  readIssueForm();
+  const plan = estimatePlan();
+  if (plan.kind !== "ready" || !state.account) {
+    updatePresubmitEstimateDom();
+    return;
+  }
+  if (feeEstimate?.key === plan.key && feeEstimate.status !== "loading") {
+    updatePresubmitEstimateDom();
+    return;
+  }
+  const seq = ++feeEstimateSeq;
+  feeEstimate = { key: plan.key, status: "loading" };
+  updatePresubmitEstimateDom();
+  try {
+    const account = state.account;
+    const [gas, gasPrice] = await Promise.all([plan.run(account), publicClient.getGasPrice()]);
+    if (seq !== feeEstimateSeq) return;
+    feeEstimate = gas > 0n && gasPrice > 0n ? { key: plan.key, status: "ok", fee: gas * gasPrice } : { key: plan.key, status: "unavailable" };
+  } catch {
+    if (seq !== feeEstimateSeq) return;
+    feeEstimate = { key: plan.key, status: "unavailable" };
+  }
+  updatePresubmitEstimateDom();
+}
+
+/** 実行前の手数料・負担・失敗時挙動の事前表示（設計書 5.3）。 */
+function renderPreSubmit(): string {
+  const signed = state.mode === "B";
+  const bulk = state.rcpt === "bulk";
+  const bp = bulk ? bulkParse() : null;
+  const bn = bp?.valid.length ?? 0;
+  const payer = signed ? t("presubmit.payerSigned") : t("presubmit.payerDirect");
+  const fail = signed ? t("presubmit.onFailSigned") : t("presubmit.onFailDirect");
+  const bulkLine = bulk && bn > 0 ? `<li>${esc(t(signed ? "presubmit.bulkSummarySigned" : "presubmit.bulkSummaryDirect", { n: bn, max: bulkMax() }))}</li>` : "";
+  const estLine = signed ? "" : `<li id="presubmit-est" data-estimate="${presubmitEstimateState()}">${esc(presubmitEstimateText())}</li>`;
+  return `<div class="presubmit" data-presubmit role="note">
+    <p class="presubmit-title">${esc(t("presubmit.title"))}</p>
+    <ul>
+      <li>${esc(payer)}</li>
+      ${estLine}
+      ${bulkLine}
+      <li>${esc(t("presubmit.noTransfer"))}</li>
+      <li>${esc(fail)}</li>
+    </ul>
+  </div>`;
 }
 
 // ================================================================ バッジプレビュー（デザイン仕様書）
@@ -682,6 +970,7 @@ async function doConnect() {
   } finally {
     state.connecting = false;
     render();
+    if (state.tab === "home" && state.account) ensureHomeLoaded();
   }
 }
 
@@ -746,6 +1035,19 @@ async function runDirectAttest() {
     state.issue.ack = false; // 連続発行でも毎回確認する
     const ack = $("chk-ack") as HTMLInputElement | null;
     if (ack) ack.checked = false;
+    recordIssuedBadge({
+      uid: uid ?? undefined,
+      issuer: account,
+      recipient: v.recipient,
+      eventName: v.f.eventName,
+      category: v.f.category,
+      description: v.f.description,
+      time: nowSec(),
+      expirationTime: Number(v.expirationTime),
+      delegatedViaProxy: false,
+      txHash: hash,
+    });
+    state.home.loadedFor = null;
     setIssueOut({ kind: "issued", recipient: v.recipient, expirationTime: v.expirationTime, issuer: account, txHash: hash, uid, gasUsed: receipt.gasUsed, fee });
     void refreshBalance();
   } catch (err) {
@@ -799,6 +1101,18 @@ async function runSignDelegated() {
     state.issue.ack = false;
     const ack = $("chk-ack") as HTMLInputElement | null;
     if (ack) ack.checked = false;
+    recordIssuedBadge({
+      issuer: account,
+      recipient: v.recipient,
+      eventName: v.f.eventName,
+      category: v.f.category,
+      description: v.f.description,
+      time: nowSec(),
+      expirationTime: Number(v.expirationTime),
+      delegatedViaProxy: true,
+      pendingSignature: true,
+    });
+    state.home.loadedFor = null;
     setIssueOut({
       kind: "signed",
       signed: { kind: "issue", key: "issue", deadline, signer: account, digest: hashProxyAttest(pd.domain, message), recipient: v.recipient, expirationTime: v.expirationTime },
@@ -1216,7 +1530,7 @@ function renderViewResult(): string {
   const v = state.view;
   const h = renderViewNotice(v.notice);
   if (v.searching) {
-    return `${h}<div class="badge-list" aria-busy="true"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>`;
+    return `${h}${renderCertSkeleton(2)}`;
   }
   if (v.error) {
     return `${h}${renderErrorNotice(v.error)}<div class="actions"><button class="btn" type="button" data-action="retry-search">${esc(t("view.retry"))}</button></div>`;
@@ -1522,12 +1836,14 @@ function flashCopied(btn: HTMLElement, ok: boolean) {
   }, 2000);
 }
 
-function selectTab(tabName: "issue" | "view") {
+function selectTab(tabName: "home" | "issue" | "view") {
   readIssueForm();
   if ($("v-address")) state.view.address = fieldVal("v-address");
+  if ($("home-address")) state.home.searchAddr = fieldVal("home-address");
   state.tab = tabName;
-  history.replaceState(null, "", tabName === "view" ? "#/view" : "#/issue");
+  history.replaceState(null, "", tabName === "home" ? "#/" : tabName === "view" ? "#/view" : "#/issue");
   render();
+  if (tabName === "home" && state.account) ensureHomeLoaded();
 }
 
 document.addEventListener("click", (ev) => {
@@ -1535,7 +1851,12 @@ document.addEventListener("click", (ev) => {
   const closest = <T extends HTMLElement = HTMLElement>(sel: string) => target.closest<T>(sel);
 
   const tab = closest("[data-tab]");
-  if (tab) return selectTab(tab.dataset.tab === "view" ? "view" : "issue");
+  if (tab) {
+    ev.preventDefault();
+    const next = tab.dataset.tab === "view" ? "view" : tab.dataset.tab === "issue" ? "issue" : "home";
+    return selectTab(next);
+  }
+  if (closest("#btn-home-search")) return doHomeSearch();
 
   if (closest("#btn-connect")) return void doConnect();
 
@@ -1720,6 +2041,7 @@ document.addEventListener("input", (ev) => {
   }
   if (el.id === "v-address") state.view.address = el.value;
   if (el.id === "f-event" || el.id === "f-category" || el.id === "f-desc" || el.id === "f-recipient" || el.id === "f-exp") updatePreview();
+  if (el.id === "f-event" || el.id === "f-category" || el.id === "f-desc" || el.id === "f-recipient" || el.id === "f-exp" || el.id === "f-bulk") scheduleFeeEstimate();
 });
 
 // 検証は blur 時と実行時（入力中に赤くしない）
@@ -1766,16 +2088,22 @@ document.addEventListener(
 
 function routeFromHash() {
   const h = location.hash;
-  const tabName = h.startsWith("#/view") ? "view" : "issue";
-  const m = h.match(/^#\/view\/(0x[0-9a-fA-F]{40})$/);
-  return { tab: tabName as "issue" | "view", addr: m ? m[1] : null };
+  if (h.startsWith("#/issue")) return { tab: "issue" as const, addr: null };
+  if (h.startsWith("#/view")) {
+    const m = h.match(/^#\/view\/(0x[0-9a-fA-F]{40})$/);
+    return { tab: "view" as const, addr: m ? m[1] : null };
+  }
+  return { tab: "home" as const, addr: null };
 }
 
 window.addEventListener("hashchange", () => {
   const r = routeFromHash();
-  if (r.tab !== state.tab) {
+  if (r.addr) state.view.address = r.addr;
+  if (r.tab !== state.tab || r.addr) {
     state.tab = r.tab;
     render();
+    if (r.tab === "view" && r.addr) void doSearch();
+    if (r.tab === "home" && state.account) ensureHomeLoaded();
   }
 });
 
@@ -1850,7 +2178,7 @@ onLangChange((lang) => {
 
 // 他のタブで言語が変わったとき（保存されたときだけ発火）
 window.addEventListener("storage", (ev) => {
-  if (ev.key === "eas42.lang" && (ev.newValue === "ja" || ev.newValue === "en" || ev.newValue === "es")) setLang(ev.newValue, false);
+  if (ev.key === "eas42.lang" && isLang(ev.newValue)) setLang(ev.newValue, false);
 });
 
 // ================================================================ 起動
@@ -1860,6 +2188,7 @@ document.body.insertAdjacentHTML("afterbegin", ICON_SPRITE);
 
 (async () => {
   const r = routeFromHash();
+  state.tab = r.tab;
   if (r.addr) state.view.address = r.addr;
   render();
   if (r.tab === "view" && r.addr) void doSearch();
@@ -1888,7 +2217,12 @@ document.body.insertAdjacentHTML("afterbegin", ICON_SPRITE);
       /* ignore */
     }
   }
-  renderChrome();
+  if (state.tab === "home" && state.account) {
+    render();
+    ensureHomeLoaded();
+  } else {
+    renderChrome();
+  }
   const tech = $("tech");
   if (tech) tech.outerHTML = renderTech();
   if (state.tab === "issue") syncIssue();

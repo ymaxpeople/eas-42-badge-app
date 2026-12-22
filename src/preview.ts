@@ -1,10 +1,10 @@
 /**
- * バッジプレビュー（デザイン仕様書「バッジプレビュー（新規追加）」）。
- * 発行フォームの上に置き、入力に合わせて即時更新する。両テーマとも紺で固定（.badge-preview）。
+ * バッジプレビュー（発行フォームの上部に表示）。
+ * 案A の証明書カード（src/cert.ts）と同一の見た目にそろえ、入力に合わせて即時更新する。
  * 値は data-pv で識別でき、更新時はこのブロックだけを差し替える（入力欄のフォーカスを奪わない）。
  */
-import { esc } from "./ui";
 import { t } from "./i18n";
+import { renderCertificateCard } from "./cert";
 
 export type PreviewModel = {
   eventName: string;
@@ -32,15 +32,27 @@ export function previewExpiry(sec: bigint | null): string {
 }
 
 export function renderBadgePreview(m: PreviewModel): string {
-  const v = (key: string, val: string, empty: string) => `data-pv="${key}" data-empty="${val ? "false" : "true"}">${esc(val || empty)}`;
-  const rcpt = m.recipientCount !== null ? (m.recipientCount ? t("preview.recipients", { n: m.recipientCount }) : "—") : pvShort(m.recipient) || "0x…";
-  return `<section class="badge-preview" aria-label="${esc(t("preview.aria"))}" data-preview><div class="bp-inner">` +
-    `<div class="bp-top"><span class="bp-coin" aria-hidden="true">42</span><span class="bp-kicker" aria-hidden="true">${esc(t("preview.kicker"))}</span><span class="bp-cat" lang="" ${v("category", m.category, t("preview.categoryEmpty"))}</span></div>` +
-    `<p class="bp-title" lang="" ${v("event", m.eventName, t("preview.eventEmpty"))}</p>` +
-    `<p class="bp-desc" lang="" ${v("desc", m.description, t("preview.descEmpty"))}</p>` +
-    `<dl class="bp-meta">` +
-    `<div><dt>${esc(t("preview.recipient"))}</dt><dd class="mono" data-pv="recipient" title="${esc(m.recipient)}">${esc(rcpt)}</dd></div>` +
-    `<div><dt>${esc(t("preview.expiration"))}</dt><dd class="mono" data-pv="expiration">${esc(m.expiration)}</dd></div>` +
-    `<div><dt>${esc(t("preview.issuer"))}</dt><dd class="mono" data-pv="issuer">${esc(m.issuer ? pvShort(m.issuer) : t("preview.notConnected"))}</dd></div>` +
-    `</dl></div></section>`;
+  const rcpt =
+    m.recipientCount !== null
+      ? m.recipientCount
+        ? t("preview.recipients", { n: m.recipientCount })
+        : "—"
+      : pvShort(m.recipient) || "0x…";
+  const card = renderCertificateCard({
+    kind: "preview",
+    eventName: m.eventName || t("preview.eventEmpty"),
+    category: m.category || t("preview.categoryEmpty"),
+    certNo: "PREVIEW",
+    recipient: m.recipient || "0x…",
+    recipientTitle: m.recipient,
+    issuedDate: m.expiration,
+    status: "preview",
+    previewAttrs: {
+      eventEmpty: !m.eventName,
+      categoryEmpty: !m.category,
+      recipientLabel: rcpt,
+      expirationLabel: m.expiration,
+    },
+  });
+  return `<section class="badge-preview" aria-label="${t("preview.aria")}" data-preview>${card}</section>`;
 }

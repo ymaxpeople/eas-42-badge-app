@@ -15,7 +15,7 @@ export const ja = {
   lang: {
     groupLabel: "表示言語",
     changed: "表示言語を日本語に変更しました", // 切替後に #sr-live へ流す
-    name: { ja: "日本語", en: "English", es: "Español" }, // 自称。全言語で同じ（翻訳しない）
+    name: { ja: "日本語", en: "EN", es: "ES", "zh-CN": "中文" }, // 自称。全言語で同じ（翻訳しない）
   },
 
   env: {
@@ -29,8 +29,9 @@ export const ja = {
 
   tabs: {
     label: "画面",
-    issue: "バッジを発行する",
-    view: "バッジを見る・取り消す",
+    home: "ホーム",
+    issue: "発行",
+    view: "確認",
   },
 
   wallet: {
@@ -41,6 +42,8 @@ export const ja = {
     wrongNetwork: "ネットワーク違い",
     copyConnected: "接続中のアドレスをコピー",
     copyAddress: "アドレスをコピー",
+    networkName: "42 Chain テストネット",
+    connectedStatus: "接続中 {addr} ・ {network}",
   },
 
   banner: {
@@ -208,12 +211,15 @@ export const ja = {
     filterAll: "すべて",
     noneInFilter: "この状態のバッジはありません。",
     connectToRevokeHint: "ウォレットを接続すると、発行者の方は取り消せます。",
+    loading: "バッジを読み込んでいます",
   },
 
   status: {
     valid: "有効",
     expired: "期限切れ",
     revoked: "取り消し済み",
+    pending: "送信待ち",
+    preview: "発行前",
   },
 
   card: {
@@ -237,6 +243,10 @@ export const ja = {
     revokedAt: "取り消し日時",
     statusLabel: "状態",
     rawData: "生データ",
+    pendingSignedAt: "署名日時: {time}",
+    pendingExpiryNone: "設定した有効期限: なし",
+    pendingExpiryAt: "設定した有効期限: {time}",
+    pendingChainNote: "まだブロックチェーンには記録されていません。運営が署名済みの記録を送信すると、オンチェーンに反映されます。反映後にエクスプローラーで確認できます。",
   },
 
   revoke: {
@@ -382,15 +392,71 @@ export const ja = {
     notConnected: "未接続",
   },
 
+  home: {
+    heroTitle: "参加の記録を、確かめられるバッジに。",
+    heroLead: "42 Chain テストネットの EAS にイベント参加の記録を残し、誰でも確認できます。",
+    searchLabel: "アドレスでバッジを確認する（接続は不要）",
+    searchPlaceholder: "0x から始まるアドレスを入力",
+    searchButton: "確認する",
+    sampleSectionTitle: "バッジの見本",
+    sampleCaption: "表示はサンプルです。実際のバッジではありません。",
+    issueCtaTitle: "バッジを発行する",
+    issueCtaLead: "発行にはウォレットの接続が必要です。",
+    issueCtaButton: "ウォレットを接続して発行する",
+    actionIssue: "バッジを発行する",
+    actionView: "バッジを確認する",
+    receivedTitle: "受け取ったバッジ",
+    receivedEmpty: "このアドレスのバッジはまだありません。",
+    receivedEmptyAction: "別のアドレスを確認する",
+    receivedEmptyIssue: "バッジを発行する",
+    receivedError: "バッジの一覧を取得できませんでした。通信状況を確認してください。",
+    receivedRetry: "もう一度読み込む",
+    issuedTitle: "発行したバッジ",
+    issuedLead: "オンチェーンの直接発行分と、この端末で発行・署名した記録を表示します。",
+    issuedEmpty: "このアドレスで発行したバッジはまだありません。",
+    issuedEmptyAction: "バッジを発行する",
+    issuedError: "発行したバッジの一覧を取得できませんでした。通信状況を確認してください。",
+    issuedRetry: "もう一度読み込む",
+    issuedPendingTag: "署名済み・送信待ち（この端末の記録）",
+    loadingBadges: "バッジを読み込んでいます",
+  },
+
+  cert: {
+    brand: "42 バッジ",
+    testnet: "テストネット",
+    sample: "サンプル",
+    preview: "プレビュー",
+    sampleCategory: "サンプル分類",
+    sampleEvent: "秋の勉強会",
+    recipient: "受取人",
+    issuedDate: "発行日",
+    status: "状態",
+  },
+
+  presubmit: {
+    title: "実行前の確認",
+    payerDirect: "ガス代は発行者が負担します。",
+    payerSigned: "ガス代は不要です（運営が送信します）。",
+    estimate: "ガス代の見込み: 約 {fee} TEST42",
+    estimateUnavailable: "ガス代の見込み: 見積もれませんでした",
+    estimateLoading: "ガス代の見込み: 見積もり中…",
+    estimatePending: "ガス代の見込み: 必須項目を入力すると見積もります",
+    noTransfer: "送金額は発生しません（記録の操作です）。",
+    onFailDirect: "失敗した場合、記録は作られません（ガス代がかかる場合があります）。",
+    onFailSigned: "署名しただけでは発行は完了しません。失敗した場合、記録は作られません。",
+    bulkSummaryDirect: "対象 {n} 件（1 回の上限 {max} 件）・ウォレット承認は 1 回です。",
+    bulkSummarySigned: "対象 {n} 件（1 回の上限 {max} 件）・署名は受取人ごとに {n} 回必要です。",
+  },
   footer: {
     localOnly: "ローカル専用ツール ・ メインネットには接続しません",
   },
 
   error: {
     rejectedTitle: "ウォレットで拒否されました",
-    rejectedBody: "操作はキャンセルされました。もう一度お試しください。",
+    rejectedBody: "ウォレットで操作がキャンセルされました。記録は変更されていません。必要ならもう一度お試しください。",
     insufficientTitle: "ガス代（TEST42）が足りません",
     insufficientBody: "このウォレットには送信に必要なガス代がありません。署名モードなら、ガス代なしで運営に送信を依頼できます。",
+    insufficientFaucet: "テストネット用の TEST42 は、コミュニティの Faucet（https://testnet-faucet.xenia88.xyz/ ・公式ドキュメント外）などで入手できます。",
     switchToSigned: "署名モードに切り替える",
     alreadyRevokedTitle: "すでに取り消し済みです",
     alreadyRevokedBody: "一覧を更新しました。",
@@ -405,7 +471,7 @@ export const ja = {
     networkTitle: "通信に失敗しました",
     networkBody: "ネットワーク接続を確認して、もう一度お試しください。",
     genericTitle: "うまくいきませんでした",
-    genericBody: "もう一度お試しください。解決しない場合は、エラーの詳細を運営に伝えてください。",
+    genericBody: "原因は特定できていません。もう一度お試しください。解決しない場合は、エラーの詳細を運営に伝えてください。",
 
     resumeWalletMismatchTitle: "再開できません",
     resumeWalletMismatchBody: "署名を始めたウォレット {signer} と、接続中のウォレット {current} が違います。署名を始めたウォレットに切り替えてください。",
