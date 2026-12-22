@@ -16,3 +16,8 @@ secrets/
 payload*.json
 relay-out/
 anvil.pid
+
+# Foundry (contracts/)
+contracts/out/
+contracts/cache/
+contracts/broadcast/
