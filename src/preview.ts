@@ -46,7 +46,7 @@ export function renderBadgePreview(m: PreviewModel): string {
     recipient: m.recipient || "0x…",
     recipientTitle: m.recipient,
     issuedDate: m.expiration,
-    status: "valid",
+    status: "preview",
     previewAttrs: {
       eventEmpty: !m.eventName,
       categoryEmpty: !m.category,

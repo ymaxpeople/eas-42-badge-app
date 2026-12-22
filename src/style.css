@@ -918,6 +918,18 @@ h2, .sec-h, .home-title, .step-h {
 .cert-status--valid { color: #8DD4AC; }
 .cert-status--expired { color: var(--cert-sub); }
 .cert-status--revoked { color: #FF9E96; }
+.cert-status--pending { color: #E6C77A; }
+.cert-status--preview { color: var(--cert-sub); font-weight: 600; }
+.badge-pending-chain-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+.badge-pending-chain-note .icon { flex: none; margin-top: 2px; }
 
 /* 発行画面のプレビュー領域（既存の .badge-preview 外枠を無効化し .cert-card だけで表現） */
 .badge-preview {

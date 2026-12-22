@@ -125,7 +125,7 @@ export function renderErrorNotice(err: unknown): string {
   return renderNotice(
     "danger",
     f.title,
-    `${esc(f.body)}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
+    `${esc(f.body)}${f.code === "insufficient-funds" ? `<br>${esc(t("error.insufficientFaucet"))}` : ""}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
     `data-error="true" data-error-code="${f.code}"`,
   );
 }
@@ -287,6 +287,12 @@ export function canRevoke(b: Badge, account: string | null): boolean {
   return b.status !== "revoked" && b.revocable && !!account && account.toLowerCase() === b.issuer.toLowerCase();
 }
 
+/** 署名済み・送信待ちのカード用。オンチェーン未反映なので「有効期限なし」等の有効性を示す表現は使わず、設定した期限だけを中立に示す。 */
+function pendingStateLine(b: Badge): string {
+  const expiry = b.expirationTime === 0n ? t("card.pendingExpiryNone") : t("card.pendingExpiryAt", { time: fmtTime(b.expirationTime) });
+  return `${icon("i-clock")}${esc(t("card.pendingSignedAt", { time: fmtTime(b.time) }))} · ${esc(expiry)}`;
+}
+
 function stateLine(b: Badge): string {
   if (b.status === "revoked") return `${icon("i-ban")}${esc(t("card.stateRevoked", { time: fmtTime(b.revocationTime) }))}`;
   if (b.status === "expired") return `${icon("i-clock")}${esc(t("card.stateExpired", { time: fmtTime(b.expirationTime) }))}`;
@@ -306,6 +312,7 @@ export function renderBadgeCard(b: Badge, ctx: { account: string | null; pending
           b.delegatedViaProxy ? `data-revoke-sign="${b.uid}"` : `data-revoke-direct="${b.uid}"`
         }>${esc(t("card.revokeButton"))}</button>`
       : "";
+  const pending = !!ctx.pendingSignature;
   const exHref = b.txHash ? txUrl(b.txHash) : addressUrl(b.recipient);
   const certHtml = renderCertificateCard({
     kind: "issued",
@@ -315,17 +322,18 @@ export function renderBadgeCard(b: Badge, ctx: { account: string | null; pending
     recipient: b.recipient,
     recipientTitle: b.recipient,
     issuedDate: fmtShortDate(b.time),
-    status: b.status,
+    status: pending ? "pending" : b.status,
   });
   return `
-    <article class="badge-card" data-uid="${b.uid}" data-badge-status="${b.status}">
+    <article class="badge-card" data-uid="${b.uid}" data-badge-status="${pending ? "pending" : b.status}"${pending ? ' data-pending-signature="true"' : ""}>
       ${certHtml}
       <div class="badge-below">
-        ${ctx.pendingSignature ? `<p class="badge-pending-note">${icon("i-clock")}${esc(t("home.issuedPendingTag"))}</p>` : ""}
+        ${pending ? `<p class="badge-pending-note">${icon("i-clock")}${esc(t("home.issuedPendingTag"))}</p>` : ""}
         ${d && d.description ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
-        <p class="badge-state-line">${stateLine(b)}</p>
+        <p class="badge-state-line">${pending ? pendingStateLine(b) : stateLine(b)}</p>
+        ${pending ? `<p class="badge-pending-chain-note" data-pending-note>${icon("i-info")}<span>${esc(t("card.pendingChainNote"))}</span></p>` : ""}
         <div class="badge-foot">
-          <a class="btn small" href="${esc(exHref)}" target="_blank" rel="noopener noreferrer">${esc(t("card.viewOnExplorer"))}${icon("i-ext")}</a>
+          ${pending ? "" : `<a class="btn small" href="${esc(exHref)}" target="_blank" rel="noopener noreferrer">${esc(t("card.viewOnExplorer"))}${icon("i-ext")}</a>`}
           <span class="spacer"></span>
           ${revokeBtn}
         </div>
@@ -338,7 +346,7 @@ export function renderBadgeCard(b: Badge, ctx: { account: string | null; pending
             <dt>${esc(t("card.issuedAt"))}</dt><dd>${esc(fmtTime(b.time))}</dd>
             <dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>
             ${b.revocationTime !== 0n ? `<dt>${esc(t("card.revokedAt"))}</dt><dd>${esc(fmtTime(b.revocationTime))}</dd>` : ""}
-            <dt>${esc(t("card.statusLabel"))}</dt><dd>${b.status}${b.revocable ? "" : " (revocable=false)"}</dd>
+            <dt>${esc(t("card.statusLabel"))}</dt><dd>${pending ? "pending" : b.status}${b.revocable ? "" : " (revocable=false)"}</dd>
             ${d ? "" : `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>`}
           </dl></div></details>
       </div>

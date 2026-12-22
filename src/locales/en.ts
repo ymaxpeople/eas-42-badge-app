@@ -213,6 +213,8 @@ export const en = {
     valid: "Valid",
     expired: "Expired",
     revoked: "Revoked",
+    pending: "Pending send",
+    preview: "Preview",
   },
 
   card: {
@@ -236,6 +238,10 @@ export const en = {
     revokedAt: "Revoked at",
     statusLabel: "Status",
     rawData: "Raw data",
+    pendingSignedAt: "Signed: {time}",
+    pendingExpiryNone: "Expiration set: none",
+    pendingExpiryAt: "Expiration set: {time}",
+    pendingChainNote: "Not recorded on the blockchain yet. It will appear on-chain after the operator submits the signed attestation, and can then be checked on the explorer.",
   },
 
   revoke: {
@@ -397,6 +403,7 @@ export const en = {
     receivedTitle: "Received badges",
     receivedEmpty: "There are no badges for this address yet.",
     receivedEmptyAction: "Check another address",
+    receivedEmptyIssue: "Issue a badge",
     receivedError: "Could not load the badge list. Please check your network connection.",
     receivedRetry: "Reload",
     issuedTitle: "Issued badges",
@@ -427,6 +434,7 @@ export const en = {
     payerSigned: "No gas fee required (submitted by the operator).",
     estimate: "Estimated gas fee: ~{fee} TEST42",
     estimateUnavailable: "Estimated gas fee: could not estimate",
+    estimateLoading: "Estimated gas fee: estimating…",
     estimatePending: "Estimated gas fee: will appear once required fields are filled",
     noTransfer: "No token transfer amount (this records an attestation).",
     onFailDirect: "If it fails, no badge record is created (gas may still be consumed).",
@@ -443,6 +451,7 @@ export const en = {
     rejectedBody: "The operation was cancelled in your wallet. No record was changed. Please try again if needed.",
     insufficientTitle: "Not enough gas (TEST42)",
     insufficientBody: "This wallet does not have enough gas to send the transaction. With the signature-only mode, you can ask the operator to submit it without paying gas.",
+    insufficientFaucet: "You can get testnet TEST42 from a community faucet such as https://testnet-faucet.xenia88.xyz/ (not part of the official documentation).",
     switchToSigned: "Switch to signature-only mode",
     alreadyRevokedTitle: "Already revoked",
     alreadyRevokedBody: "The list has been refreshed.",

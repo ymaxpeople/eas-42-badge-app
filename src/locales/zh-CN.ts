@@ -216,6 +216,8 @@ export const zhCN = {
     valid: "有效",
     expired: "已过期",
     revoked: "已撤销",
+    pending: "待发送",
+    preview: "签发前",
   },
 
   card: {
@@ -239,6 +241,10 @@ export const zhCN = {
     revokedAt: "撤销时间",
     statusLabel: "状态",
     rawData: "原始数据",
+    pendingSignedAt: "签名时间：{time}",
+    pendingExpiryNone: "设定的有效期：无",
+    pendingExpiryAt: "设定的有效期：{time}",
+    pendingChainNote: "尚未记录在区块链上。运营方提交已签名的证明后将写入链上，之后可在区块浏览器中查看。",
   },
 
   revoke: {
@@ -400,6 +406,7 @@ export const zhCN = {
     receivedTitle: "收到的徽章",
     receivedEmpty: "该地址目前还没有徽章。",
     receivedEmptyAction: "查看其他地址",
+    receivedEmptyIssue: "签发徽章",
     receivedError: "无法获取徽章列表，请检查网络连接。",
     receivedRetry: "重新加载",
     issuedTitle: "签发的徽章",
@@ -430,6 +437,7 @@ export const zhCN = {
     payerSigned: "无需 Gas 费（由运营方代为提交）。",
     estimate: "预计 Gas 费：约 {fee} TEST42",
     estimateUnavailable: "预计 Gas 费：暂时无法估算",
+    estimateLoading: "预计 Gas 费：估算中…",
     estimatePending: "预计 Gas 费：填写必填项后自动估算",
     noTransfer: "不涉及转账金额（仅为链上记录操作）。",
     onFailDirect: "若操作失败，不会生成徽章记录（仍可能消耗 Gas 费）。",
@@ -447,6 +455,7 @@ export const zhCN = {
     rejectedBody: "操作已在钱包中取消，未更改任何记录。如有需要请重试。",
     insufficientTitle: "Gas 费（TEST42）不足",
     insufficientBody: "当前钱包的 Gas 费不足以提交交易。使用仅签名模式可免 Gas 费委托运营方提交。",
+    insufficientFaucet: "测试网 TEST42 可通过社区水龙头（如 https://testnet-faucet.xenia88.xyz/，非官方文档内容）等渠道获取。",
     switchToSigned: "切换为仅签名模式",
     alreadyRevokedTitle: "该徽章已被撤销",
     alreadyRevokedBody: "列表已更新。",

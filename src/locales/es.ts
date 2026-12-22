@@ -217,6 +217,8 @@ export const es = {
     valid: "Válida",
     expired: "Caducada",
     revoked: "Revocada",
+    pending: "Pendiente de envío",
+    preview: "Vista previa",
   },
 
   card: {
@@ -240,6 +242,10 @@ export const es = {
     revokedAt: "Fecha de revocación",
     statusLabel: "Estado",
     rawData: "Datos sin procesar",
+    pendingSignedAt: "Firmada: {time}",
+    pendingExpiryNone: "Caducidad configurada: ninguna",
+    pendingExpiryAt: "Caducidad configurada: {time}",
+    pendingChainNote: "Todavía no está registrada en la cadena de bloques. Aparecerá en la cadena cuando el equipo operador envíe la atestación firmada; entonces podrá consultarla en el explorador.",
   },
 
   revoke: {
@@ -389,7 +395,7 @@ export const es = {
     heroTitle: "Convierta la asistencia en insignias verificables.",
     heroLead: "Registre la participación en eventos en la red de pruebas de 42 Chain con EAS para que cualquiera pueda verificarla.",
     searchLabel: "Verificar insignias por dirección (sin conectar billetera)",
-    searchPlaceholder: "Introduzca una dirección que empiece por 0x",
+    searchPlaceholder: "Dirección 0x…",
     searchButton: "Verificar",
     sampleSectionTitle: "Insignia de muestra",
     sampleCaption: "Esta vista es una muestra. No es una insignia real.",
@@ -401,6 +407,7 @@ export const es = {
     receivedTitle: "Insignias recibidas",
     receivedEmpty: "Todavía no hay insignias para esta dirección.",
     receivedEmptyAction: "Verificar otra dirección",
+    receivedEmptyIssue: "Emitir una insignia",
     receivedError: "No se pudo obtener la lista de insignias. Compruebe su conexión de red.",
     receivedRetry: "Volver a cargar",
     issuedTitle: "Insignias emitidas",
@@ -431,6 +438,7 @@ export const es = {
     payerSigned: "Sin tarifa de gas (el equipo operador envía la transacción).",
     estimate: "Tarifa de gas estimada: ~{fee} TEST42",
     estimateUnavailable: "Tarifa de gas estimada: no se pudo estimar",
+    estimateLoading: "Gas estimado: calculando…",
     estimatePending: "Tarifa de gas estimada: se calculará al completar los campos obligatorios",
     noTransfer: "No se transfiere dinero ni tokens (es una operación de registro).",
     onFailDirect: "Si falla, no se crea ningún registro (puede consumirse gas).",
@@ -447,6 +455,7 @@ export const es = {
     rejectedBody: "La operación se canceló en su billetera. No se modificó ningún registro. Inténtelo de nuevo si lo necesita.",
     insufficientTitle: "Gas (TEST42) insuficiente",
     insufficientBody: "Esta billetera no tiene suficiente gas para enviar la transacción. Con el modo de solo firma, puede pedir al equipo operador que la envíe sin pagar gas.",
+    insufficientFaucet: "Puede obtener TEST42 de la red de pruebas en un faucet comunitario como https://testnet-faucet.xenia88.xyz/ (fuera de la documentación oficial).",
     switchToSigned: "Cambiar al modo de solo firma",
     alreadyRevokedTitle: "Ya está revocada",
     alreadyRevokedBody: "Se actualizó la lista.",

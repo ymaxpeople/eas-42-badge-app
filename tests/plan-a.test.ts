@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../src/i18n";
 import { renderCertificateCard, renderCertSkeleton, renderSampleCertificateCard, shortUid } from "../src/cert";
 import { renderBadgePreview } from "../src/preview";
+import { renderBadgeCard, renderErrorNotice } from "../src/ui";
+import { AppError } from "../src/errors";
 import { mergeIssuedBadges, readIssuedHistory, recordIssuedBadge } from "../src/history";
 import type { Badge } from "../src/badges";
 
@@ -144,5 +146,103 @@ describe("発行履歴の端末保存とオンチェーン統合 (src/history.ts
     expect(merged[0].pendingSignature).toBe(true);
     expect(merged[1].badge.data?.eventName).toBe("Direct Event");
     expect(merged[1].source).toBe("onchain");
+  });
+});
+
+const LANGS = ["ja", "en", "es", "zh-CN"] as const;
+const PENDING_LABEL = { ja: "送信待ち", en: "Pending send", es: "Pendiente de envío", "zh-CN": "待发送" } as const;
+const PREVIEW_LABEL = { ja: "発行前", en: "Preview", es: "Vista previa", "zh-CN": "签发前" } as const;
+const VALID_LABEL = { ja: "有効", en: "Valid", es: "Válida", "zh-CN": "有效" } as const;
+const EXPLORER_LABEL = { ja: "エクスプローラーで見る", en: "View on explorer", es: "Ver en el explorador", "zh-CN": "在区块浏览器中查看" } as const;
+const NOTE_HEAD = { ja: "まだブロックチェーンには記録されていません", en: "Not recorded on the blockchain yet", es: "Todavía no está registrada", "zh-CN": "尚未记录在区块链上" } as const;
+
+function localPendingBadge(expirationTime = 0n): Badge {
+  return {
+    uid: ("0x" + "00".repeat(32)) as "0x00",
+    recipient: RECIPIENT,
+    easAttester: ISSUER,
+    issuer: ISSUER,
+    delegatedViaProxy: true,
+    time: 1797900000n,
+    expirationTime,
+    revocationTime: 0n,
+    revoked: false,
+    expired: false,
+    status: "valid",
+    revocable: true,
+    refUID: ("0x" + "00".repeat(32)) as "0x00",
+    data: { eventName: "Proxy 署名テスト勉強会", category: "volunteer", description: "" },
+    rawData: "0x",
+    txHash: null,
+    blockNumber: null,
+  };
+}
+
+describe("P1: 署名済み・送信待ち（pendingSignature）のカード", () => {
+  afterEach(() => setLang("ja", false));
+
+  it("4 言語で「送信待ち」を表示し、「有効」・有効スタイル・エクスプローラーリンクを出さない", () => {
+    for (const lang of LANGS) {
+      setLang(lang, false);
+      const html = renderBadgeCard(localPendingBadge(), { account: ISSUER, pendingSignature: true });
+      expect(html).toContain('data-pending-signature="true"');
+      expect(html).toContain('data-badge-status="pending"');
+      expect(html).toContain('class="cert-status cert-status--pending" data-cert-status="pending"');
+      expect(html).toContain(PENDING_LABEL[lang]);
+      expect(html).not.toContain("cert-status--valid");
+      expect(html).not.toContain('data-cert-status="valid"');
+      // 状態欄に「有効」が出ない（カード内の他の文言に依存しないよう状態要素だけを見る）
+      const statusText = html.match(/data-cert-status="pending">([^<]*)</)?.[1];
+      expect(statusText).toBe(PENDING_LABEL[lang]);
+      expect(statusText).not.toBe(VALID_LABEL[lang]);
+      expect(html).not.toContain(EXPLORER_LABEL[lang] + "<svg");
+      expect(html).not.toMatch(/<a class="btn small" href=/);
+      expect(html).not.toContain("testnet-scan.infinitedrive.xyz/tx/");
+      expect(html).toContain("data-pending-note");
+      expect(html).toContain(NOTE_HEAD[lang]);
+      // 取り消しボタンも出さない
+      expect(html).not.toContain("data-revoke-open");
+    }
+  });
+
+  it("「有効期限なし」ではなく、設定した有効期限を中立に示す", () => {
+    setLang("ja", false);
+    const none = renderBadgeCard(localPendingBadge(0n), { account: ISSUER, pendingSignature: true });
+    expect(none).toContain("設定した有効期限: なし");
+    expect(none).not.toContain("有効期限なし");
+    const dated = renderBadgeCard(localPendingBadge(1806000000n), { account: ISSUER, pendingSignature: true });
+    expect(dated).toContain("設定した有効期限: ");
+    expect(dated).not.toContain("まで有効");
+  });
+
+  it("送信済み（pendingSignature なし）のカードは従来どおり「有効」とエクスプローラーリンクを出す", () => {
+    setLang("ja", false);
+    const b = { ...localPendingBadge(), uid: UID_1, txHash: ("0x" + "de".repeat(32)) as "0x00", status: "valid" as const };
+    const html = renderBadgeCard(b, { account: ISSUER });
+    expect(html).toContain("cert-status--valid");
+    expect(html).toContain("エクスプローラーで見る");
+    expect(html).not.toContain("data-pending-note");
+  });
+});
+
+describe("P2: プレビュー状態・ガス不足の案内", () => {
+  afterEach(() => setLang("ja", false));
+
+  it("発行前プレビューの状態欄は 4 言語で発行前表記になり「有効」を出さない", () => {
+    for (const lang of LANGS) {
+      setLang(lang, false);
+      const html = renderBadgePreview({ eventName: "E", category: "attendance", description: "", recipient: RECIPIENT, recipientCount: null, expiration: "—", issuer: ISSUER });
+      expect(html).toContain('data-cert-status="preview"');
+      expect(html).toContain(PREVIEW_LABEL[lang]);
+      expect(html).not.toContain("cert-status--valid");
+    }
+  });
+
+  it("ガス不足エラーに TEST42 の入手案内と署名モード切替ボタンを出す", () => {
+    setLang("ja", false);
+    const html = renderErrorNotice(new AppError("insufficient-funds", "insufficient funds"));
+    expect(html).toContain("https://testnet-faucet.xenia88.xyz/");
+    expect(html).toContain('data-action="switch-mode"');
+    expect(html).toContain("署名モードに切り替える");
   });
 });

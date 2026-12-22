@@ -52,6 +52,9 @@ const EMBLEM_SVG = `<svg class="cert-seal" viewBox="0 0 64 64" aria-hidden="true
   <text x="32" y="38.5" text-anchor="middle" class="cert-seal-num">42</text>
 </svg>`;
 
+/** カードの状態表示。オンチェーンの BadgeStatus に加え、署名済み・送信待ち（pending）と発行前プレビュー（preview）を持つ。 */
+export type CertStatus = BadgeStatus | "pending" | "preview";
+
 export type CertCardModel = {
   kind: "issued" | "sample" | "preview";
   eventName: string;
@@ -61,7 +64,7 @@ export type CertCardModel = {
   recipient: string;
   recipientTitle?: string;
   issuedDate: string;
-  status: BadgeStatus;
+  status: CertStatus;
   /** プレビュー更新用の data-pv 属性を付けるかどうか */
   previewAttrs?: {
     eventEmpty: boolean;

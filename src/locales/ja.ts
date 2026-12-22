@@ -218,6 +218,8 @@ export const ja = {
     valid: "有効",
     expired: "期限切れ",
     revoked: "取り消し済み",
+    pending: "送信待ち",
+    preview: "発行前",
   },
 
   card: {
@@ -241,6 +243,10 @@ export const ja = {
     revokedAt: "取り消し日時",
     statusLabel: "状態",
     rawData: "生データ",
+    pendingSignedAt: "署名日時: {time}",
+    pendingExpiryNone: "設定した有効期限: なし",
+    pendingExpiryAt: "設定した有効期限: {time}",
+    pendingChainNote: "まだブロックチェーンには記録されていません。運営が署名済みの記録を送信すると、オンチェーンに反映されます。反映後にエクスプローラーで確認できます。",
   },
 
   revoke: {
@@ -402,6 +408,7 @@ export const ja = {
     receivedTitle: "受け取ったバッジ",
     receivedEmpty: "このアドレスのバッジはまだありません。",
     receivedEmptyAction: "別のアドレスを確認する",
+    receivedEmptyIssue: "バッジを発行する",
     receivedError: "バッジの一覧を取得できませんでした。通信状況を確認してください。",
     receivedRetry: "もう一度読み込む",
     issuedTitle: "発行したバッジ",
@@ -432,6 +439,7 @@ export const ja = {
     payerSigned: "ガス代は不要です（運営が送信します）。",
     estimate: "ガス代の見込み: 約 {fee} TEST42",
     estimateUnavailable: "ガス代の見込み: 見積もれませんでした",
+    estimateLoading: "ガス代の見込み: 見積もり中…",
     estimatePending: "ガス代の見込み: 必須項目を入力すると見積もります",
     noTransfer: "送金額は発生しません（記録の操作です）。",
     onFailDirect: "失敗した場合、記録は作られません（ガス代がかかる場合があります）。",
@@ -448,6 +456,7 @@ export const ja = {
     rejectedBody: "ウォレットで操作がキャンセルされました。記録は変更されていません。必要ならもう一度お試しください。",
     insufficientTitle: "ガス代（TEST42）が足りません",
     insufficientBody: "このウォレットには送信に必要なガス代がありません。署名モードなら、ガス代なしで運営に送信を依頼できます。",
+    insufficientFaucet: "テストネット用の TEST42 は、コミュニティの Faucet（https://testnet-faucet.xenia88.xyz/ ・公式ドキュメント外）などで入手できます。",
     switchToSigned: "署名モードに切り替える",
     alreadyRevokedTitle: "すでに取り消し済みです",
     alreadyRevokedBody: "一覧を更新しました。",

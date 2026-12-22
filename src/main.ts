@@ -285,7 +285,10 @@ function render(focusId?: string) {
       ${renderTech()}
       <footer class="footer">${renderLangSwitcher()}<p>${esc(t("footer.localOnly"))}</p></footer>
     </div>`;
-  if (state.tab === "issue") syncBulkLock(); // syncIssue() も内部で呼ぶ
+  if (state.tab === "issue") {
+    syncBulkLock(); // syncIssue() も内部で呼ぶ
+    scheduleFeeEstimate(50);
+  }
   else if (state.tab === "view") syncView();
   if (focusId) $(focusId)?.focus();
 }
@@ -299,7 +302,7 @@ function renderHomeReceived(): string {
     return `${renderNotice("danger", t("home.receivedError"), esc(friendlyError(r.error).body))}<div class="actions"><button class="btn" type="button" data-action="retry-home-received">${esc(t("home.receivedRetry"))}</button></div>`;
   }
   if (!r.loaded || r.badges.length === 0) {
-    return `<div class="empty-box"><p class="hint">${esc(t("home.receivedEmpty"))}</p><div class="actions"><button class="btn small" type="button" data-tab="view">${esc(t("home.receivedEmptyAction"))}</button></div></div>`;
+    return `<div class="empty-box"><p class="hint">${esc(t("home.receivedEmpty"))}</p><div class="actions"><a class="btn small primary" href="#/issue" data-tab="issue">${esc(t("home.receivedEmptyIssue"))}</a><button class="btn small" type="button" data-tab="view">${esc(t("home.receivedEmptyAction"))}</button></div></div>`;
   }
   return `<div class="badge-list">${r.badges.map((b) => renderBadgeCard(b, { account: state.account })).join("")}</div>`;
 }
@@ -566,6 +569,112 @@ function renderIssue(): string {
     </section>`;
 }
 
+/**
+ * 直接送信（モード A）のガス代見込み。入力がそろうと eth_estimateGas（simulateContract 経由）と eth_gasPrice から
+ * 「ガス使用量 × ガス価格」を計算して表示する。見積もれないときは「見積もれませんでした」。
+ */
+type FeeEstimate = { key: string; status: "loading" | "ok" | "unavailable"; fee?: bigint };
+let feeEstimate: FeeEstimate | null = null;
+let feeEstimateTimer: number | undefined;
+let feeEstimateSeq = 0;
+
+type EstimatePlan =
+  | { kind: "none" }
+  | { kind: "incomplete" }
+  | { kind: "ready"; key: string; run: (account: Address) => Promise<bigint> };
+
+function estimatePlan(): EstimatePlan {
+  if (state.tab !== "issue" || state.mode !== "A") return { kind: "none" };
+  if (!state.account || wrongNetwork()) return { kind: "none" };
+  const f = { eventName: issueForm.eventName, category: issueForm.category, description: issueForm.description, recipient: issueForm.recipient };
+  if (!f.eventName.trim() || !f.category.trim()) return { kind: "incomplete" };
+  const { preset, custom } = state.issue;
+  if (preset === "custom" && custom.trim() === "") return { kind: "incomplete" };
+  const ex = parseExpiration(expiryInputFromPreset(preset, custom), nowSec());
+  if (!ex.ok) return { kind: "incomplete" };
+  const expirationTime = ex.expirationTime;
+  const data = encodeBadgeData({ eventName: f.eventName.trim(), category: f.category.trim(), description: f.description.trim() });
+  const acct = state.account;
+  if (state.rcpt === "bulk") {
+    const bp = bulkParse();
+    if (bp.valid.length === 0 || bp.batchError) return { kind: "incomplete" };
+    const recipients = bp.valid;
+    const request = { schema: BADGE_SCHEMA_UID, data: recipients.map((recipient) => ({ recipient, expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n })) } as const;
+    return {
+      kind: "ready",
+      key: JSON.stringify(["bulk", acct, data, expirationTime.toString(), recipients]),
+      run: (account) => publicClient.estimateContractGas({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "multiAttest", args: [[request]] }),
+    };
+  }
+  if (!isAddress(f.recipient.trim(), { strict: false })) return { kind: "incomplete" };
+  const recipient = getAddress(f.recipient.trim());
+  const request = { schema: BADGE_SCHEMA_UID, data: { recipient, expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n } } as const;
+  return {
+    kind: "ready",
+    key: JSON.stringify(["single", acct, data, expirationTime.toString(), recipient]),
+    run: async (account) => {
+      return publicClient.estimateContractGas({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "attest", args: [request] });
+    },
+  };
+}
+
+function presubmitEstimateState(): string {
+  if (!state.account) return "pending";
+  const plan = estimatePlan();
+  if (plan.kind !== "ready") return plan.kind === "incomplete" ? "pending" : "unavailable";
+  if (feeEstimate?.key === plan.key) return feeEstimate.status;
+  return "loading";
+}
+
+function presubmitEstimateText(): string {
+  if (!state.account) return t("presubmit.estimatePending");
+  const st = presubmitEstimateState();
+  if (st === "pending") return t("presubmit.estimatePending");
+  if (st === "loading") return t("presubmit.estimateLoading");
+  if (st === "ok" && feeEstimate?.fee !== undefined) return t("presubmit.estimate", { fee: formatEther(feeEstimate.fee) });
+  return t("presubmit.estimateUnavailable");
+}
+
+function updatePresubmitEstimateDom() {
+  const li = document.getElementById("presubmit-est");
+  if (!li) return;
+  li.textContent = presubmitEstimateText();
+  li.dataset.estimate = presubmitEstimateState();
+}
+
+/** 入力変更後に少し待ってから見積もる（連続入力で RPC を叩きすぎない）。 */
+function scheduleFeeEstimate(delay = 400) {
+  if (state.tab !== "issue" || state.mode !== "A") return;
+  window.clearTimeout(feeEstimateTimer);
+  feeEstimateTimer = window.setTimeout(() => void runFeeEstimate(), delay);
+}
+
+async function runFeeEstimate() {
+  readIssueForm();
+  const plan = estimatePlan();
+  if (plan.kind !== "ready" || !state.account) {
+    updatePresubmitEstimateDom();
+    return;
+  }
+  if (feeEstimate?.key === plan.key && feeEstimate.status !== "loading") {
+    updatePresubmitEstimateDom();
+    return;
+  }
+  const seq = ++feeEstimateSeq;
+  feeEstimate = { key: plan.key, status: "loading" };
+  updatePresubmitEstimateDom();
+  try {
+    const account = state.account;
+    const [gas, gasPrice] = await Promise.all([plan.run(account), publicClient.getGasPrice()]);
+    if (seq !== feeEstimateSeq) return;
+    feeEstimate = gas > 0n && gasPrice > 0n ? { key: plan.key, status: "ok", fee: gas * gasPrice } : { key: plan.key, status: "unavailable" };
+  } catch {
+    if (seq !== feeEstimateSeq) return;
+    feeEstimate = { key: plan.key, status: "unavailable" };
+  }
+  updatePresubmitEstimateDom();
+}
+
 /** 実行前の手数料・負担・失敗時挙動の事前表示（設計書 5.3）。 */
 function renderPreSubmit(): string {
   const signed = state.mode === "B";
@@ -575,9 +684,7 @@ function renderPreSubmit(): string {
   const payer = signed ? t("presubmit.payerSigned") : t("presubmit.payerDirect");
   const fail = signed ? t("presubmit.onFailSigned") : t("presubmit.onFailDirect");
   const bulkLine = bulk && bn > 0 ? `<li>${esc(t(signed ? "presubmit.bulkSummarySigned" : "presubmit.bulkSummaryDirect", { n: bn, max: bulkMax() }))}</li>` : "";
-  const estLine = signed
-    ? ""
-    : `<li id="presubmit-est">${esc(state.account ? t("presubmit.estimateUnavailable") : t("presubmit.estimatePending"))}</li>`;
+  const estLine = signed ? "" : `<li id="presubmit-est" data-estimate="${presubmitEstimateState()}">${esc(presubmitEstimateText())}</li>`;
   return `<div class="presubmit" data-presubmit role="note">
     <p class="presubmit-title">${esc(t("presubmit.title"))}</p>
     <ul>
@@ -1934,6 +2041,7 @@ document.addEventListener("input", (ev) => {
   }
   if (el.id === "v-address") state.view.address = el.value;
   if (el.id === "f-event" || el.id === "f-category" || el.id === "f-desc" || el.id === "f-recipient" || el.id === "f-exp") updatePreview();
+  if (el.id === "f-event" || el.id === "f-category" || el.id === "f-desc" || el.id === "f-recipient" || el.id === "f-exp" || el.id === "f-bulk") scheduleFeeEstimate();
 });
 
 // 検証は blur 時と実行時（入力中に赤くしない）
