@@ -239,7 +239,7 @@ export function buildStepTx(step: StepDef, artifacts: Record<ArtifactName, Artif
   }
 }
 
-/** デプロイ元と開始 nonce から、CREATE で作られる 4 コントラクトのアドレスを予測する。 */
+/** デプロイ元と開始 nonce から、CREATE で作られる 5 コントラクトのアドレスを予測する。 */
 export function predictCreateAddresses(
   deployer: Address,
   startNonce: number | bigint,

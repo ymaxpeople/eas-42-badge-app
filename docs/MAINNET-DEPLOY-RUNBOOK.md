@@ -25,7 +25,7 @@
 
 1. **メインネット専用の新規アカウント**（MetaMask 等で新規作成。普段使い・資産の多いウォレットとは分ける）
    - 推奨残高: **0.3〜0.5 42**。
-     - デプロイ 8 tx の見込み: 約 **0.0558 42**（eth_gasPrice 5.625 gwei 時点）。
+     - デプロイ 8 tx の見込み: 約 **0.0559 42**（eth_gasPrice 5.625 gwei 時点）。
      - 残りはそのままリレイヤー運転資金（任意）に使える。
    - **nonce 0（一度も送信していない）新規アカウント**を推奨。CREATE アドレスが事前計算でき、リハーサル結果と照合できる（スクリプトは nonce 0 以外だと停止する。承知のうえで続ける場合のみ `PHASE_B_ALLOW_NONZERO_NONCE=true`）。
    - スマートコントラクトウォレット（code あり）は不可。
@@ -45,12 +45,12 @@
 | 3 | `EIP712Proxy(eas, "EIP712Proxy")` デプロイ | 2,292,775 | 0.012896859375 42 | 0.0114638750 42 |
 | 4 | イベントバッジスキーマ登録 `string eventName,string category,string description`（resolver なし, revocable=true） | 139,395 | 0.000784096875 42 | 0.0006969750 42 |
 | 5 | サポーターバッジスキーマ登録 `uint8 tier,uint256 amountWei,uint32 donationCount,uint256 cumulativeWei`（resolver なし, revocable=false） | 142,438 | 0.00080121375 42 | 0.0007121900 42 |
-| 6 | `OwnerlessDonationRelayPool` デプロイ | 1,646,990 | 0.00926431875 42 | 0.0082349500 42 |
+| 6 | `OwnerlessDonationRelayPool` デプロイ | 1,658,510 | 0.00932911875 42 | 0.0082925500 42 |
 | 7 | Gas FISH 連動バッジスキーマ登録 `uint8 targetId,uint256 amountWei,uint32 contributionCount,uint256 cumulativeWei`（resolver なし, revocable=false） | 142,540 | 0.0008017875 42 | 0.0007127000 42 |
 | 8 | `OwnerlessGasFishRelay` デプロイ（Burns and distributions / Internal operations の公式メインネット宛先, 最低 0.1 42） | 757,225 | 0.004259390625 42 | 0.0037861250 42 |
-| | **合計** | **9,920,848** | **0.0558047700 42** | **0.0496042400 42** |
+| | **合計** | **9,932,368** | **0.0558695700 42** | **0.0496618400 42** |
 
-- gasUsed は、メインネットをフォークしたローカル anvil（chainId 421018）上でローカル MetaMask デプロイ UI のブラウザ E2E（`npm run test:deploy-ui-e2e`）が送った 8 tx の receipt の値（2026-12-23 15:18 JST 実測）。#1〜#6 は従来の 6 tx 実測と一致し、#7 はテストネット実デプロイ時のスキーマ登録（142,540 gas）と一致。
+- gasUsed は、メインネットをフォークしたローカル anvil（chainId 421018）上でローカル MetaMask デプロイ UI のブラウザ E2E（`npm run test:deploy-ui-e2e`）が送った 8 tx の receipt の値（2026-12-23 16:51 JST 実測、監査 H-01 / M-02 修正後）。#6 は修正前の 1,646,990 gas から +11,520 gas。#1〜#5 は従来の実測と一致し、#7 はテストネット実デプロイ時のスキーマ登録（142,540 gas）と一致。
 - 1 件ごとの gas はブロック上限 10,000,000 未満。
 - ウォレットが提示する手数料上限（maxFeePerGas）は eth_gasPrice より高く設定されることがある。実際の支払いは使用ガス × 実効ガス価格で、差額は戻る。残高 0.3 42 以上あれば十分。
 
@@ -61,6 +61,8 @@
 | minDonation | 0.01 42 |
 | tier しきい値 | Tier1 ≥ 0.01 / Tier2 ≥ 0.1 / Tier3 ≥ 1 42 |
 | maxGasPrice / baseFeeMultiplier | 20 gwei / 2 |
+| 払い戻し単価の上限（監査 M-02 修正後） | min(block.basefee + 1 gwei, maxGasPrice) 。`baseFeeMultiplier` は互換性のため保存されるが払い戻し計算には使わない |
+| リレイヤー呼び出し元（監査 H-01 修正後） | EOA からの直接呼び出しのみ（`msg.sender == tx.origin`）。コントラクト経由は `OnlyEOARelayer` で拒否 |
 | maxReimbursementPerTx | 0.02 42 |
 | dailyBudget | 0.05 42 / 日 |
 | maxDeadlineWindow | 3,600 秒（1 時間） |
@@ -227,7 +229,7 @@ JSON ファイルでも指定できる（`--file mainnet-deploy.json`、キー�
 ## 7. デプロイ後のリレイヤー運用（任意）
 
 - 「寄付プール無料枠」（ユーザーは署名だけ、ガス代はプールが払い戻し）を動かす場合のみ、リレイヤーが必要。全員が自己負担で直接発行する運用なら不要。
-- リレイヤーはパーミッションレスで、特別な権限はない。立て替えたガス代は同じ tx 内でプールから払い戻される（実費以下）。
+- リレイヤーはパーミッションレスで、特別な権限はない。ただし監査 H-01 修正後は EOA からの直接呼び出しのみ受け付ける（スマートコントラクトウォレットや中継コントラクト経由は `OnlyEOARelayer` で拒否）。立て替えたガス代は同じ tx 内でプールから払い戻される（実費以下）。
 - リレイヤー用アカウントは少額だけ入れた専用アカウントにし、秘密鍵はリレイヤーを動かす環境でのみ管理する（開発側は鍵を扱わない）。
 - 既存の `scripts/relay.ts` のプール対応は Phase C 以降で整備する。
 
