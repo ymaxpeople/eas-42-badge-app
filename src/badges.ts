@@ -12,6 +12,8 @@ import {
 import {
   BADGE_SCHEMA_UID,
   SUPPORTER_SCHEMA_UID,
+  getGasFishRelayAddress,
+  getGasFishSchemaUid,
   BLOCKSCOUT_API_URL,
   EAS_ADDRESS,
   EAS_DEPLOY_BLOCK,
@@ -23,6 +25,7 @@ import {
 import { easAbi, proxyAbi } from "./abi";
 import { decodeBadgeData, type BadgeData } from "./schema";
 import { decodeSupporterData, type SupporterBadgeData } from "./pool";
+import { decodeGasFishData, type GasFishBadgeData } from "./gasFish";
 import { badgeStatus, type BadgeStatus } from "./expiry";
 
 export const ATTESTED_EVENT = parseAbiItem(
@@ -47,8 +50,9 @@ export type Badge = {
   status: BadgeStatus;
   revocable: boolean;
   refUID: Hex;
-  badgeType?: "event" | "supporter";
+  badgeType?: "event" | "supporter" | "gasfish";
   supporter?: SupporterBadgeData | null;
+  gasfish?: GasFishBadgeData | null;
   data: BadgeData | null;
   rawData: Hex;
   txHash: Hex | null;
@@ -116,11 +120,15 @@ export async function fetchAttestedLogsViaBlockscout(
       topic1_3_opr: "and",
       topic0_3_opr: "and",
     });
-  const [eventLogs, supporterLogs] = await Promise.all([
+  const gasFishSchemaUid = getGasFishSchemaUid();
+  const [eventLogs, supporterLogs, gasFishLogs] = await Promise.all([
     queryBlockscoutLogs(mk(BADGE_SCHEMA_UID), apiUrl),
     queryBlockscoutLogs(mk(SUPPORTER_SCHEMA_UID), apiUrl).catch(() => [] as RawAttestedLog[]),
+    gasFishSchemaUid
+      ? queryBlockscoutLogs(mk(gasFishSchemaUid), apiUrl).catch(() => [] as RawAttestedLog[])
+      : Promise.resolve([] as RawAttestedLog[]),
   ]);
-  return [...eventLogs, ...supporterLogs];
+  return [...eventLogs, ...supporterLogs, ...gasFishLogs];
 }
 
 /** Blockscout API で発行者（直接発行 attester）の Attested ログを取得。 */
@@ -181,13 +189,19 @@ export async function fetchAttestedLogsViaRpc(
   client: PublicClient,
   fromBlock = EAS_DEPLOY_BLOCK,
 ): Promise<RawAttestedLog[]> {
-  const [eventLogs, supporterLogs] = await Promise.all([
+  const gasFishSchemaUid = getGasFishSchemaUid();
+  const [eventLogs, supporterLogs, gasFishLogs] = await Promise.all([
     queryRpcLogsChunked({ recipient, schemaUID: BADGE_SCHEMA_UID }, client, fromBlock),
     queryRpcLogsChunked({ recipient, schemaUID: SUPPORTER_SCHEMA_UID }, client, fromBlock).catch(
       () => [] as RawAttestedLog[],
     ),
+    gasFishSchemaUid
+      ? queryRpcLogsChunked({ recipient, schemaUID: gasFishSchemaUid }, client, fromBlock).catch(
+          () => [] as RawAttestedLog[],
+        )
+      : Promise.resolve([] as RawAttestedLog[]),
   ]);
-  return [...eventLogs, ...supporterLogs];
+  return [...eventLogs, ...supporterLogs, ...gasFishLogs];
 }
 
 export async function fetchIssuedLogsViaRpc(
@@ -269,9 +283,16 @@ async function hydrateBadgesFromLogs(
       args: [log.uid],
     });
     const schemaLower = att.schema.toLowerCase();
+    const gasFishSchemaUid = getGasFishSchemaUid();
+    const gasFishRelayAddr = getGasFishRelayAddress();
     const isSupporter = schemaLower === SUPPORTER_SCHEMA_UID.toLowerCase();
     const isEvent = schemaLower === BADGE_SCHEMA_UID.toLowerCase();
-    if (!isEvent && !isSupporter) continue;
+    const isGasFish =
+      !!gasFishSchemaUid &&
+      !!gasFishRelayAddr &&
+      schemaLower === gasFishSchemaUid.toLowerCase() &&
+      att.attester.toLowerCase() === gasFishRelayAddr.toLowerCase();
+    if (!isEvent && !isSupporter && !isGasFish) continue;
     if (!match(att)) continue;
 
     const delegatedViaProxy = att.attester.toLowerCase() === EIP712_PROXY_ADDRESS.toLowerCase();
@@ -292,11 +313,18 @@ async function hydrateBadgesFromLogs(
 
     let data: BadgeData | null = null;
     let supporter: SupporterBadgeData | null = null;
+    let gasfish: GasFishBadgeData | null = null;
     if (isSupporter) {
       try {
         supporter = decodeSupporterData(att.data);
       } catch {
         supporter = null;
+      }
+    } else if (isGasFish) {
+      try {
+        gasfish = decodeGasFishData(att.data);
+      } catch {
+        gasfish = null;
       }
     } else {
       try {
@@ -322,8 +350,9 @@ async function hydrateBadgesFromLogs(
       status,
       revocable: att.revocable,
       refUID: att.refUID,
-      badgeType: isSupporter ? "supporter" : "event",
+      badgeType: isSupporter ? "supporter" : isGasFish ? "gasfish" : "event",
       supporter,
+      gasfish,
       data,
       rawData: att.data,
       txHash: log.txHash,

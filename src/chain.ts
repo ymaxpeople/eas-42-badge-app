@@ -39,6 +39,49 @@ export const SUPPORTER_SCHEMA_STRING =
 export const OWNERLESS_POOL_ADDRESS =
   "0x5629df1A14381CD5205d35989D84154Dc384EdB9" as Address;
 
+/** Gas FISH 送金連動バッジスキーマ（取り消し不可・無期限・言語非依存）。 */
+export const GAS_FISH_SCHEMA_STRING =
+  "uint8 targetId,uint256 amountWei,uint32 contributionCount,uint256 cumulativeWei";
+
+const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
+const rawGasFishSchema = (viteEnv.VITE_GAS_FISH_SCHEMA_UID ?? "").trim();
+const rawGasFishRelay = (viteEnv.VITE_GAS_FISH_RELAY_ADDRESS ?? "").trim();
+
+/** Gas FISH スキーマ UID（テストネット実デプロイ承認後に確定。未設定時は空文字）。 */
+export const GAS_FISH_SCHEMA_UID: Hex | "" = /^0x[0-9a-fA-F]{64}$/.test(rawGasFishSchema)
+  ? (rawGasFishSchema as Hex)
+  : "";
+
+/** Gas FISH 所有者なし中継コントラクト（テストネット実デプロイ承認後に確定。未設定時は空文字）。 */
+export const OWNERLESS_GAS_FISH_RELAY_ADDRESS: Address | "" = /^0x[0-9a-fA-F]{40}$/.test(rawGasFishRelay)
+  ? (rawGasFishRelay as Address)
+  : "";
+
+export const GAS_FISH_RELAY_ADDRESS: Address | "" = OWNERLESS_GAS_FISH_RELAY_ADDRESS;
+
+/** テスト・受け入れ確認用の上書きスロット（通常利用では null）。 */
+let runtimeGasFishOverride: { relayAddress?: Address | ""; schemaUid?: Hex | "" } | null = null;
+
+export function setRuntimeGasFishOverride(
+  override: { relayAddress?: Address | ""; schemaUid?: Hex | "" } | null,
+): void {
+  runtimeGasFishOverride = override;
+}
+
+export function getGasFishRelayAddress(): Address | null {
+  const v = runtimeGasFishOverride?.relayAddress !== undefined
+    ? runtimeGasFishOverride.relayAddress
+    : OWNERLESS_GAS_FISH_RELAY_ADDRESS;
+  return /^0x[0-9a-fA-F]{40}$/.test(v) ? (v as Address) : null;
+}
+
+export function getGasFishSchemaUid(): Hex | null {
+  const v = runtimeGasFishOverride?.schemaUid !== undefined
+    ? runtimeGasFishOverride.schemaUid
+    : GAS_FISH_SCHEMA_UID;
+  return /^0x[0-9a-fA-F]{64}$/.test(v) ? (v as Hex) : null;
+}
+
 /** EAS コントラクトのデプロイブロック（作成 tx 0x1415abfe…c27e, 2026-12-07 23:18 JST）。ログ走査の開始点。 */
 export const EAS_DEPLOY_BLOCK = 4_996_434n;
 

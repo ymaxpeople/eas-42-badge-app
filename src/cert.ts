@@ -77,13 +77,32 @@ export function supporterEmblemSvg(tier?: number): string {
 </svg>`;
 }
 
+/**
+ * Gas FISH 貢献バッジの円形紋章シール（設計書 6.2）。
+ * 同じ円2本＋「42」を維持し、左右（9時・3時）に太い横線2本を配置する。
+ * サポーターバッジのティア目盛り（上・下・120°）と位置が重ならない。
+ */
+export function gasFishEmblemSvg(): string {
+  return `<svg class="cert-seal cert-seal--gasfish" data-gasfish-emblem="true" viewBox="0 0 64 64" aria-hidden="true">
+  <circle cx="32" cy="32" r="29" fill="none" stroke="currentColor" stroke-width="1.2"/>
+  <circle cx="32" cy="32" r="23.5" fill="none" stroke="currentColor" stroke-width="0.7" opacity="0.68"/>
+  <g stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+    <line x1="0.6" y1="32" x2="6.4" y2="32"/>
+    <line x1="57.6" y1="32" x2="63.4" y2="32"/>
+  </g>
+  <text x="32" y="38.5" text-anchor="middle" class="cert-seal-num">42</text>
+</svg>`;
+}
+
 /** カードの状態表示。オンチェーンの BadgeStatus に加え、署名済み・送信待ち（pending）と発行前プレビュー（preview）を持つ。 */
 export type CertStatus = BadgeStatus | "pending" | "preview";
 
 export type CertCardModel = {
   kind: "issued" | "sample" | "preview";
-  badgeType?: "event" | "supporter";
+  badgeType?: "event" | "supporter" | "gasfish";
   supporterTier?: number;
+  gasFishTag?: string;
+  gasFishSentTo?: string;
   eventName: string;
   category: string;
   /** 検証番号欄に表示する文字列（例: "0xf263…f3c" / "SAMPLE-0001" / "PREVIEW"） */
@@ -104,11 +123,15 @@ export type CertCardModel = {
 export function renderCertificateCard(m: CertCardModel): string {
   const pv = m.previewAttrs;
   const isSupporter = m.badgeType === "supporter";
+  const isGasFish = m.badgeType === "gasfish";
   const tags: string[] = [];
   if (m.kind === "sample") tags.push(t("cert.sample"));
   if (m.kind === "preview") tags.push(t("cert.preview"));
   if (isSupporter && m.supporterTier !== undefined) {
     tags.push(t("supporter.tier", { n: m.supporterTier }));
+  }
+  if (isGasFish && m.gasFishTag) {
+    tags.push(m.gasFishTag);
   }
   const statusLabel = t(`status.${m.status}`);
   const catAttr = pv ? ` data-pv="category" data-empty="${pv.categoryEmpty ? "true" : "false"}"` : "";
@@ -119,11 +142,12 @@ export function renderCertificateCard(m: CertCardModel): string {
   const rcptValue = pv ? pv.recipientLabel : certShortAddr(m.recipient);
   const dateLabel = pv ? t("preview.expiration") : t("cert.issuedDate");
   const dateValue = pv ? pv.expirationLabel : m.issuedDate;
-  const emblem = isSupporter ? supporterEmblemSvg(m.supporterTier) : EMBLEM_SVG;
-  const typeAttr = isSupporter ? ` data-cert-type="supporter"` : ` data-cert-type="event"`;
+  const emblem = isSupporter ? supporterEmblemSvg(m.supporterTier) : isGasFish ? gasFishEmblemSvg() : EMBLEM_SVG;
+  const typeAttr = isSupporter ? ` data-cert-type="supporter"` : isGasFish ? ` data-cert-type="gasfish"` : ` data-cert-type="event"`;
+  const cardMod = isSupporter ? " cert-card--supporter" : isGasFish ? " cert-card--gasfish" : "";
 
   return `<div class="cert-wrap" data-cert-kind="${m.kind}"${typeAttr}>
-    <div class="cert-card${isSupporter ? " cert-card--supporter" : ""}">
+    <div class="cert-card${cardMod}">
       <div class="cert-top">
         <span class="cert-brand">${escHtml(t("cert.brand"))}</span>
         <span class="cert-top-right"><span class="cert-cat" lang=""${catAttr}>${escHtml(m.category)}</span><span class="cert-dot" aria-hidden="true">·</span><span class="cert-net">${escHtml(t("cert.testnet"))}</span></span>
@@ -133,6 +157,7 @@ export function renderCertificateCard(m: CertCardModel): string {
         <div class="cert-main">
           ${tags.length ? `<div class="cert-tags">${tags.map((tg) => `<span class="cert-tag">${escHtml(tg)}</span>`).join("")}</div>` : ""}
           <p class="${titleCls}" lang=""${evtAttr}>${escHtml(m.eventName)}</p>
+          ${m.gasFishSentTo ? `<p class="cert-sub-line">${escHtml(m.gasFishSentTo)}</p>` : ""}
           <p class="cert-no mono">No. ${escHtml(m.certNo)}</p>
         </div>
       </div>
