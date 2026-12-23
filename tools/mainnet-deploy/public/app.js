@@ -17,6 +17,11 @@ import {
   isComplete,
   validateManualValue,
   VERIFY_COMMAND,
+  GAS_FISH_BURNS_MAINNET,
+  GAS_FISH_INTERNAL_MAINNET,
+  GAS_FISH_BURNS_LABEL,
+  GAS_FISH_INTERNAL_LABEL,
+  GAS_FISH_MIN_AMOUNT_WEI,
 } from "/deployPlan.js";
 
 const STORAGE_KEY = "eas42.phaseB.mainnetDeploy.v1";
@@ -114,7 +119,7 @@ function renderArtifacts() {
     st.className = "status w err";
     return;
   }
-  st.textContent = "4 つのコントラクトのビルド成果物を読み込みました。";
+  st.textContent = Object.keys(state.artifacts).length + " つのコントラクトのビルド成果物を読み込みました。";
   st.className = "status w ok";
   for (const [name, a] of Object.entries(state.artifacts)) {
     list.append(el("dt", { text: name }), el("dd", { class: "mono", text: "compiler " + (a.compiler ?? "?") + " / デプロイ後 " + a.deployedBytecodeSize + " bytes / keccak " + a.bytecodeHash.slice(0, 18) + "…" }));
@@ -193,7 +198,7 @@ function guards() {
   if (state.saved.deployer && state.account && state.saved.deployer.toLowerCase() !== state.account.toLowerCase()) {
     errs.push("進捗を保存したアカウント（" + state.saved.deployer + "）と接続中のアカウントが違います。同じアカウントに切り替えるか、進捗をリセットしてください。");
   }
-  if (state.account && state.balance != null && state.balance < LOW_BALANCE_WEI) warns.push("残高が 0.15 42 未満です（" + fmt42(state.balance) + "）。6 tx の費用は約 0.0507 42 ですが、余裕を持って 0.3〜0.5 42 を推奨します。");
+  if (state.account && state.balance != null && state.balance < LOW_BALANCE_WEI) warns.push("残高が 0.15 42 未満です（" + fmt42(state.balance) + "）。8 tx の費用は約 0.0558 42 ですが、余裕を持って 0.3〜0.5 42 を推奨します。");
   if (state.account && state.nonce != null && state.nonce !== 0 && !hasProgress()) warns.push("このアカウントの nonce が 0 ではありません（nonce = " + state.nonce + "）。新規アカウントでない場合もデプロイはできますが、アドレスの事前予測は表示しません。");
   return { errs, warns, blocked: errs.length > 0 };
 }
@@ -369,7 +374,32 @@ function poolParamsTable() {
   return t;
 }
 
+function gasFishParamsTable() {
+  const t = el("table", { class: "params", id: "gas-fish-params" });
+  const rows = [
+    ["Burns and distributions（targetId 0）", GAS_FISH_BURNS_LABEL + "  " + GAS_FISH_BURNS_MAINNET],
+    ["Internal operations（targetId 1）", GAS_FISH_INTERNAL_LABEL + "  " + GAS_FISH_INTERNAL_MAINNET],
+    ["minAmountWei（最低送金額）", Viem.formatEther(GAS_FISH_MIN_AMOUNT_WEI) + " 42（上限なし）"],
+    ["スキーマ", "revocable = false（取り消し不可）・resolver なし"],
+  ];
+  for (const [k, v] of rows) t.append(el("tr", {}, [el("th", { text: k }), el("td", { class: "mono", text: v })]));
+  t.append(el("tr", {}, [el("td", { colspan: "2", text: "非公式・コミュニティ製の中継コントラクトです（Gas FISH 運営とは関係ありません）。" })]));
+  return t;
+}
+
+function renderPreDeployConfirm() {
+  const box = $("predeploy-confirm");
+  if (!box) return;
+  box.replaceChildren(
+    el("strong", { text: "デプロイ前の確認: Gas FISH 公式メインネット宛先（ステップ 8 で固定）" }),
+    el("div", { class: "mono", id: "predeploy-burns", text: "targetId 0 " + GAS_FISH_BURNS_LABEL + ": " + GAS_FISH_BURNS_MAINNET }),
+    el("div", { class: "mono", id: "predeploy-internal", text: "targetId 1 " + GAS_FISH_INTERNAL_LABEL + ": " + GAS_FISH_INTERNAL_MAINNET }),
+    el("div", { text: "最低送金額 " + Viem.formatEther(GAS_FISH_MIN_AMOUNT_WEI) + " 42・上限なし。非公式・コミュニティ製。" }),
+  );
+}
+
 function renderSteps() {
+  renderPreDeployConfirm();
   const ol = $("steps");
   ol.replaceChildren();
   const active = firstIncompleteIndex();
@@ -388,6 +418,7 @@ function renderSteps() {
       el("div", { class: "mono", id: "pred-eas", text: "2 EAS: " + p.eas }),
       el("div", { class: "mono", id: "pred-proxy", text: "3 EIP712Proxy: " + p.proxy }),
       el("div", { class: "mono", id: "pred-pool", text: "6 Pool: " + p.pool }),
+      el("div", { class: "mono", id: "pred-gas-fish-relay", text: "8 OwnerlessGasFishRelay: " + p.gasFishRelay }),
     );
   }
 
@@ -406,6 +437,7 @@ function renderSteps() {
     li.append(el("h3", {}, [el("span", { text: "ステップ " + step.index + ": " + step.title }), badge]));
     li.append(el("div", { class: "note", text: step.detail }));
     if (step.key === "pool") li.append(poolParamsTable());
+    if (step.key === "gasFishRelay") li.append(gasFishParamsTable());
 
     if (val) {
       const line = el("div", {}, [el("span", { text: step.kind === "deploy" ? "アドレス: " : "スキーマ UID: " }), el("span", { class: "mono", "data-value": step.key, text: val })]);
@@ -474,8 +506,8 @@ function renderExport() {
   const done = isComplete(state.saved.values);
   $("btn-download").disabled = !done;
   $("export-status").textContent = done
-    ? "6 ステップすべて完了しました。結果 JSON をダウンロードし、検証コマンドを実行してください。"
-    : "6 ステップがすべて完了すると、結果 JSON をダウンロードできます。（完了 " + STEPS.filter((s) => state.saved.values[s.key]).length + " / 6）";
+    ? STEPS.length + " ステップすべて完了しました。結果 JSON をダウンロードし、検証コマンドを実行してください。"
+    : STEPS.length + " ステップがすべて完了すると、結果 JSON をダウンロードできます。（完了 " + STEPS.filter((s) => state.saved.values[s.key]).length + " / " + STEPS.length + "）";
   const pre = $("result-preview");
   if (done) {
     pre.hidden = false;

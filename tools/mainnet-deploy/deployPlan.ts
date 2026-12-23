@@ -40,6 +40,17 @@ export const EXPECTED_SUPPORTER_SCHEMA_UID =
   "0x01fbd1808750e06c57e9b6aee087e2c08bc065c716e71e27e4ae1e703ad76b82" as Hex;
 export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as Address;
 
+/** Gas FISH 連動バッジ（PR #14 確定仕様）。DeployMainnet.s.sol と同一。 */
+export const GAS_FISH_SCHEMA = "uint8 targetId,uint256 amountWei,uint32 contributionCount,uint256 cumulativeWei";
+export const EXPECTED_GAS_FISH_SCHEMA_UID =
+  "0x06a0f0520666fd69225b403b3f495e258cb8eca7ffdabed68ca14fb695b7ea41" as Hex;
+/** Gas FISH 公式メインネット宛先（targetId 0 / 1）。英語ラベルは 4 言語とも固定表示。 */
+export const GAS_FISH_BURNS_MAINNET = getAddress("0xbfc5Dd3A9434BeD286853f03B353eaCde6d84F29");
+export const GAS_FISH_INTERNAL_MAINNET = getAddress("0x7E99B2886e16F8aC32610b0C8542C01eE7872b12");
+export const GAS_FISH_BURNS_LABEL = "Burns and distributions";
+export const GAS_FISH_INTERNAL_LABEL = "Internal operations";
+export const GAS_FISH_MIN_AMOUNT_WEI = 100_000_000_000_000_000n; // 0.1 ether
+
 /** DeployMainnet.s.sol の承認済みパラメータ（wei / 秒 / バイト）。 */
 export const POOL_PARAMS = {
   minDonationWei: 10_000_000_000_000_000n, // 0.01 ether
@@ -53,19 +64,33 @@ export const POOL_PARAMS = {
   maxDataBytes: 1024n,
 } as const;
 
-export type ArtifactName = "SchemaRegistry" | "EAS" | "EIP712Proxy" | "OwnerlessDonationRelayPool";
-export const ARTIFACT_NAMES: ArtifactName[] = ["SchemaRegistry", "EAS", "EIP712Proxy", "OwnerlessDonationRelayPool"];
+export type ArtifactName = "SchemaRegistry" | "EAS" | "EIP712Proxy" | "OwnerlessDonationRelayPool" | "OwnerlessGasFishRelay";
+export const ARTIFACT_NAMES: ArtifactName[] = [
+  "SchemaRegistry",
+  "EAS",
+  "EIP712Proxy",
+  "OwnerlessDonationRelayPool",
+  "OwnerlessGasFishRelay",
+];
 
 export interface ArtifactLite {
   abi: Abi;
   bytecode: Hex;
 }
 
-export type StepKey = "registry" | "eas" | "proxy" | "eventSchema" | "supporterSchema" | "pool";
+export type StepKey =
+  | "registry"
+  | "eas"
+  | "proxy"
+  | "eventSchema"
+  | "supporterSchema"
+  | "pool"
+  | "gasFishSchema"
+  | "gasFishRelay";
 export type StepKind = "deploy" | "schema";
 
 export interface StepDef {
-  index: number; // 1..6
+  index: number; // 1..8
   key: StepKey;
   kind: StepKind;
   title: string;
@@ -101,6 +126,22 @@ export const STEPS: StepDef[] = [
     detail: "承認済みパラメータでデプロイ（owner なし）",
     artifact: "OwnerlessDonationRelayPool",
   },
+  {
+    index: 7,
+    key: "gasFishSchema",
+    kind: "schema",
+    title: "Gas FISH 連動バッジスキーマを登録",
+    detail: GAS_FISH_SCHEMA + "（resolver なし, revocable = false）",
+    artifact: "SchemaRegistry",
+  },
+  {
+    index: 8,
+    key: "gasFishRelay",
+    kind: "deploy",
+    title: "OwnerlessGasFishRelay をデプロイ",
+    detail: "Gas FISH 公式メインネット 2 宛先・最低 0.1 42 で固定デプロイ（owner なし・非公式コミュニティ製）",
+    artifact: "OwnerlessGasFishRelay",
+  },
 ];
 
 export interface Progress {
@@ -110,6 +151,8 @@ export interface Progress {
   eventSchema?: Hex;
   supporterSchema?: Hex;
   pool?: Address;
+  gasFishSchema?: Hex;
+  gasFishRelay?: Address;
 }
 
 export interface TxRequest {
@@ -158,6 +201,25 @@ export function buildStepTx(step: StepDef, artifacts: Record<ArtifactName, Artif
         to: need(p.registry, "SchemaRegistry"),
         data: encodeFunctionData({ abi: REGISTER_ABI, functionName: "register", args: [SUPPORTER_SCHEMA, ZERO_ADDRESS, false] }),
       };
+    case "gasFishSchema":
+      return {
+        to: need(p.registry, "SchemaRegistry"),
+        data: encodeFunctionData({ abi: REGISTER_ABI, functionName: "register", args: [GAS_FISH_SCHEMA, ZERO_ADDRESS, false] }),
+      };
+    case "gasFishRelay":
+      return {
+        data: encodeDeployData({
+          abi: artifacts.OwnerlessGasFishRelay.abi,
+          bytecode: artifacts.OwnerlessGasFishRelay.bytecode,
+          args: [
+            need(p.eas, "EAS"),
+            need(p.gasFishSchema, "Gas FISH 連動バッジスキーマ"),
+            GAS_FISH_BURNS_MAINNET,
+            GAS_FISH_INTERNAL_MAINNET,
+            GAS_FISH_MIN_AMOUNT_WEI,
+          ],
+        }),
+      };
     case "pool":
       return {
         data: encodeDeployData({
@@ -178,13 +240,17 @@ export function buildStepTx(step: StepDef, artifacts: Record<ArtifactName, Artif
 }
 
 /** デプロイ元と開始 nonce から、CREATE で作られる 4 コントラクトのアドレスを予測する。 */
-export function predictCreateAddresses(deployer: Address, startNonce: number | bigint): Record<"registry" | "eas" | "proxy" | "pool", Address> {
+export function predictCreateAddresses(
+  deployer: Address,
+  startNonce: number | bigint,
+): Record<"registry" | "eas" | "proxy" | "pool" | "gasFishRelay", Address> {
   const n = BigInt(startNonce);
   return {
     registry: getCreateAddress({ from: deployer, nonce: n }),
     eas: getCreateAddress({ from: deployer, nonce: n + 1n }),
     proxy: getCreateAddress({ from: deployer, nonce: n + 2n }),
     pool: getCreateAddress({ from: deployer, nonce: n + 5n }),
+    gasFishRelay: getCreateAddress({ from: deployer, nonce: n + 7n }),
   };
 }
 
@@ -219,6 +285,8 @@ export interface ResultJson {
   OwnerlessDonationRelayPool: Address;
   eventSchemaUid: Hex;
   supporterSchemaUid: Hex;
+  gasFishSchemaUid: Hex;
+  OwnerlessGasFishRelay: Address;
   transactions: Partial<Record<StepKey, Hex>>;
   generatedAt: string;
 }
@@ -233,7 +301,7 @@ export function buildResultJson(
   deployer: Address | null,
   now: Date = new Date(),
 ): ResultJson {
-  if (!isComplete(p)) throw new Error("6 ステップがすべて完了していません");
+  if (!isComplete(p)) throw new Error(STEPS.length + " ステップがすべて完了していません");
   return {
     network: "42 Chain Mainnet",
     chainId: MAINNET_CHAIN_ID,
@@ -244,6 +312,8 @@ export function buildResultJson(
     OwnerlessDonationRelayPool: getAddress(p.pool!),
     eventSchemaUid: p.eventSchema!.toLowerCase() as Hex,
     supporterSchemaUid: p.supporterSchema!.toLowerCase() as Hex,
+    gasFishSchemaUid: p.gasFishSchema!.toLowerCase() as Hex,
+    OwnerlessGasFishRelay: getAddress(p.gasFishRelay!),
     transactions: txs,
     generatedAt: now.toISOString(),
   };
@@ -260,7 +330,12 @@ export function validateManualValue(step: StepDef, value: string): { ok: true; v
   }
   if (!/^0x[0-9a-fA-F]{64}$/.test(v)) return { ok: false, error: "スキーマ UID の形式が不正です（0x + 64 桁の 16 進）" };
   const uid = v.toLowerCase();
-  const expected = step.key === "eventSchema" ? EXPECTED_EVENT_SCHEMA_UID : EXPECTED_SUPPORTER_SCHEMA_UID;
+  const expected =
+    step.key === "eventSchema"
+      ? EXPECTED_EVENT_SCHEMA_UID
+      : step.key === "gasFishSchema"
+        ? EXPECTED_GAS_FISH_SCHEMA_UID
+        : EXPECTED_SUPPORTER_SCHEMA_UID;
   if (uid !== expected) return { ok: false, error: "このスキーマの UID は " + expected + " のはずです" };
   return { ok: true, value: uid };
 }

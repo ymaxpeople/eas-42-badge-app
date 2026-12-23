@@ -35,6 +35,14 @@ export const EXPECTED_EVENT_SCHEMA_UID =
 export const EXPECTED_SUPPORTER_SCHEMA_UID =
   "0x01fbd1808750e06c57e9b6aee087e2c08bc065c716e71e27e4ae1e703ad76b82" as Hex;
 
+export const GAS_FISH_SCHEMA_STRING = "uint8 targetId,uint256 amountWei,uint32 contributionCount,uint256 cumulativeWei";
+export const EXPECTED_GAS_FISH_SCHEMA_UID =
+  "0x06a0f0520666fd69225b403b3f495e258cb8eca7ffdabed68ca14fb695b7ea41" as Hex;
+/** Gas FISH 公式メインネット宛先（DeployMainnet.s.sol と同一）。 */
+export const EXPECTED_GAS_FISH_BURNS = "0xbfc5Dd3A9434BeD286853f03B353eaCde6d84F29" as Address;
+export const EXPECTED_GAS_FISH_INTERNAL = "0x7E99B2886e16F8aC32610b0C8542C01eE7872b12" as Address;
+export const EXPECTED_GAS_FISH_MIN_AMOUNT_WEI = 100_000_000_000_000_000n; // 0.1
+
 export const PROXY_DOMAIN_NAME = "EIP712Proxy";
 export const PROXY_DOMAIN_VERSION = "1.4.0";
 
@@ -60,6 +68,8 @@ export interface DeployAddresses {
   pool: Address;
   eventSchemaUid: Hex;
   supporterSchemaUid: Hex;
+  gasFishSchemaUid: Hex;
+  gasFishRelay: Address;
 }
 
 /** 読み取り専用 RPC の最小インターフェース（テストではモックに差し替える）。 */
@@ -100,6 +110,13 @@ const POOL_ABI = parseAbi([
   "function maxDeadlineWindowSec() view returns (uint256)",
   "function maxDataBytes() view returns (uint256)",
 ]);
+const GAS_FISH_ABI = parseAbi([
+  "function eas() view returns (address)",
+  "function schemaUid() view returns (bytes32)",
+  "function burnsAddress() view returns (address)",
+  "function internalAddress() view returns (address)",
+  "function minAmountWei() view returns (uint256)",
+]);
 const POOL_ERRORS_ABI = parseAbi([
   "error DirectTransferNotAllowed()",
   "error DonationBelowMinimum(uint256 sent, uint256 minimum)",
@@ -126,6 +143,10 @@ const FLAG_ALIASES: Record<string, keyof DeployAddresses> = {
   "event-schema": "eventSchemaUid",
   "badge-schema": "eventSchemaUid",
   "supporter-schema": "supporterSchemaUid",
+  "gas-fish-relay": "gasFishRelay",
+  "gasfish-relay": "gasFishRelay",
+  "gas-fish-schema": "gasFishSchemaUid",
+  "gasfish-schema": "gasFishSchemaUid",
 };
 
 const JSON_ALIASES: Record<string, keyof DeployAddresses> = {
@@ -145,6 +166,11 @@ const JSON_ALIASES: Record<string, keyof DeployAddresses> = {
   badgeSchemaUid: "eventSchemaUid",
   supporterSchemaUid: "supporterSchemaUid",
   supporterSchema: "supporterSchemaUid",
+  gasFishRelay: "gasFishRelay",
+  ownerlessGasFishRelay: "gasFishRelay",
+  OwnerlessGasFishRelay: "gasFishRelay",
+  gasFishSchemaUid: "gasFishSchemaUid",
+  gasFishSchema: "gasFishSchemaUid",
 };
 
 function normAddress(v: unknown, label: string): Address {
@@ -200,7 +226,7 @@ export function parseArgs(argv: string[], readJson: (p: string) => string = (p) 
     else throw new Error("不明なオプション: --" + name);
   }
 
-  const missing = (["registry", "eas", "proxy", "pool", "eventSchemaUid", "supporterSchemaUid"] as const).filter(
+  const missing = (["registry", "eas", "proxy", "pool", "eventSchemaUid", "supporterSchemaUid", "gasFishRelay", "gasFishSchemaUid"] as const).filter(
     (k) => !vals[k],
   );
   if (missing.length) throw new Error("必要な値が不足しています: " + missing.join(", "));
@@ -212,10 +238,15 @@ export function parseArgs(argv: string[], readJson: (p: string) => string = (p) 
     pool: normAddress(vals.pool, "pool"),
     eventSchemaUid: normUid(vals.eventSchemaUid, "eventSchemaUid"),
     supporterSchemaUid: normUid(vals.supporterSchemaUid, "supporterSchemaUid"),
+    gasFishSchemaUid: normUid(vals.gasFishSchemaUid, "gasFishSchemaUid"),
+    gasFishRelay: normAddress(vals.gasFishRelay, "gasFishRelay"),
   };
-  const uniq = new Set([addresses.registry, addresses.eas, addresses.proxy, addresses.pool].map((x) => x.toLowerCase()));
-  if (uniq.size !== 4) throw new Error("4 つのコントラクトアドレスに重複があります");
-  if (addresses.eventSchemaUid === addresses.supporterSchemaUid) throw new Error("2 つのスキーマ UID が同じです");
+  const uniq = new Set(
+    [addresses.registry, addresses.eas, addresses.proxy, addresses.pool, addresses.gasFishRelay].map((x) => x.toLowerCase()),
+  );
+  if (uniq.size !== 5) throw new Error("5 つのコントラクトアドレスに重複があります");
+  const uids = new Set([addresses.eventSchemaUid, addresses.supporterSchemaUid, addresses.gasFishSchemaUid]);
+  if (uids.size !== 3) throw new Error("3 つのスキーマ UID に重複があります");
   return { addresses, rpcUrl, expectedChainId, artifactsDir, json };
 }
 
@@ -295,6 +326,7 @@ export interface VerifyReport {
   chainId: bigint;
   checks: CheckResult[];
   poolBalanceWei: bigint | null;
+  gasFishRelayBalanceWei: bigint | null;
 }
 
 export async function verifyDeployment(
@@ -310,8 +342,8 @@ export async function verifyDeployment(
   add("chainId", chainId === expectedChainId, "RPC chainId=" + chainId + " (expected " + expectedChainId + ")");
 
   // 1. bytecode の有無
-  const labels = ["SchemaRegistry", "EAS", "EIP712Proxy", "OwnerlessDonationRelayPool"] as const;
-  const addrs = [addr.registry, addr.eas, addr.proxy, addr.pool] as const;
+  const labels = ["SchemaRegistry", "EAS", "EIP712Proxy", "OwnerlessDonationRelayPool", "OwnerlessGasFishRelay"] as const;
+  const addrs = [addr.registry, addr.eas, addr.proxy, addr.pool, addr.gasFishRelay] as const;
   const codes: Record<string, Hex | undefined> = {};
   for (let i = 0; i < labels.length; i++) {
     const label = labels[i]!;
@@ -380,6 +412,13 @@ export async function verifyDeployment(
       revocable: false,
       expectedUid: EXPECTED_SUPPORTER_SCHEMA_UID,
     },
+    {
+      label: "gasFish",
+      uid: addr.gasFishSchemaUid,
+      str: GAS_FISH_SCHEMA_STRING,
+      revocable: false,
+      expectedUid: EXPECTED_GAS_FISH_SCHEMA_UID,
+    },
   ] as const;
   for (const s of schemaChecks) {
     add("schema:" + s.label + ":uid", s.uid === s.expectedUid, s.uid + " (expected " + s.expectedUid + ")");
@@ -433,16 +472,48 @@ export async function verifyDeployment(
     }
   }
 
+  // 4b. OwnerlessGasFishRelay immutables
+  for (const [fn, exp] of [
+    ["eas", addr.eas],
+    ["burnsAddress", EXPECTED_GAS_FISH_BURNS],
+    ["internalAddress", EXPECTED_GAS_FISH_INTERNAL],
+  ] as const) {
+    try {
+      const v = await readFn<Address>(rpc, addr.gasFishRelay, GAS_FISH_ABI, fn);
+      add("gasFishRelay." + fn, eqAddr(v, exp), v + " (expected " + exp + ")");
+    } catch (e) {
+      add("gasFishRelay." + fn, false, "読み取り失敗: " + summarizeError(e));
+    }
+  }
+  try {
+    const v = await readFn<Hex>(rpc, addr.gasFishRelay, GAS_FISH_ABI, "schemaUid");
+    add("gasFishRelay.schemaUid", v.toLowerCase() === addr.gasFishSchemaUid, v + " (expected " + addr.gasFishSchemaUid + ")");
+  } catch (e) {
+    add("gasFishRelay.schemaUid", false, "読み取り失敗: " + summarizeError(e));
+  }
+  try {
+    const v = BigInt(await readFn<bigint>(rpc, addr.gasFishRelay, GAS_FISH_ABI, "minAmountWei"));
+    add(
+      "gasFishRelay.minAmountWei",
+      v === EXPECTED_GAS_FISH_MIN_AMOUNT_WEI,
+      String(v) + " (expected " + EXPECTED_GAS_FISH_MIN_AMOUNT_WEI + ")",
+    );
+  } catch (e) {
+    add("gasFishRelay.minAmountWei", false, "読み取り失敗: " + summarizeError(e));
+  }
+
   // 5. 直接送金の拒否（eth_call によるシミュレーション。トランザクションは送らない）。
   //    value は 0 にする（value > 0 だと呼び出し元の残高不足で実行前に失敗する RPC があるため）。
   //    receive()/fallback() は value に関係なく DirectTransferNotAllowed で revert する。
-  const revertChecks: [string, Hex | undefined][] = [
-    ["pool.directTransferReverts", undefined],
-    ["pool.fallbackTransferReverts", "0x12345678"],
+  const revertChecks: [string, Address, Hex | undefined][] = [
+    ["pool.directTransferReverts", addr.pool, undefined],
+    ["pool.fallbackTransferReverts", addr.pool, "0x12345678"],
+    ["gasFishRelay.directTransferReverts", addr.gasFishRelay, undefined],
+    ["gasFishRelay.fallbackTransferReverts", addr.gasFishRelay, "0x12345678"],
   ];
-  for (const [id, data] of revertChecks) {
+  for (const [id, target, data] of revertChecks) {
     try {
-      await rpc.call({ to: addr.pool, data, value: 0n });
+      await rpc.call({ to: target, data, value: 0n });
       add(id, false, "直接送金シミュレーションが成功してしまいました（想定外）");
     } catch (e) {
       const rd = extractRevertData(e);
@@ -473,9 +544,16 @@ export async function verifyDeployment(
   } catch (e) {
     checks.push({ id: "pool.balance", status: "WARN", detail: "残高取得失敗: " + summarizeError(e) });
   }
+  let gasFishRelayBalanceWei: bigint | null = null;
+  try {
+    gasFishRelayBalanceWei = await rpc.getBalance(addr.gasFishRelay);
+    add("gasFishRelay.balance", gasFishRelayBalanceWei === 0n, formatEther(gasFishRelayBalanceWei) + " 42 (expected 0)");
+  } catch (e) {
+    checks.push({ id: "gasFishRelay.balance", status: "WARN", detail: "残高取得失敗: " + summarizeError(e) });
+  }
 
   const ok = checks.every((c) => c.status !== "FAIL");
-  return { ok, chainId, checks, poolBalanceWei };
+  return { ok, chainId, checks, poolBalanceWei, gasFishRelayBalanceWei };
 }
 
 /** viem / JSON-RPC のエラー等から revert data を取り出す。 */
@@ -534,6 +612,8 @@ export function phaseCSummary(addr: DeployAddresses, report?: VerifyReport): str
     'export const MAINNET_OWNERLESS_POOL_ADDRESS = "' + addr.pool + '";',
     'export const MAINNET_BADGE_SCHEMA_UID = "' + addr.eventSchemaUid + '"; // ' + EVENT_SCHEMA_STRING + " (revocable)",
     'export const MAINNET_SUPPORTER_SCHEMA_UID = "' + addr.supporterSchemaUid + '"; // ' + SUPPORTER_SCHEMA_STRING + " (non-revocable)",
+    'export const MAINNET_OWNERLESS_GAS_FISH_RELAY_ADDRESS = "' + addr.gasFishRelay + '";',
+    'export const MAINNET_GAS_FISH_SCHEMA_UID = "' + addr.gasFishSchemaUid + '"; // ' + GAS_FISH_SCHEMA_STRING + " (non-revocable)",
     "```",
   ].join("\n");
 }

@@ -10,18 +10,22 @@ import { ISchemaRegistry, SchemaRecord } from "eas-contracts/ISchemaRegistry.sol
 import { ISchemaResolver } from "eas-contracts/resolver/ISchemaResolver.sol";
 import { EIP712Proxy } from "eas-contracts/eip712/proxy/EIP712Proxy.sol";
 import { OwnerlessDonationRelayPool } from "../src/OwnerlessDonationRelayPool.sol";
+import { OwnerlessGasFishRelay } from "../src/OwnerlessGasFishRelay.sol";
 
 /// @title DeployMainnet
-/// @notice 42 Chain メインネット（EVM 421018）へ EAS 一式・2 スキーマ・OwnerlessDonationRelayPool を
-///         6 トランザクションで順番にデプロイする Foundry スクリプト（Phase B）。
+/// @notice 42 Chain メインネット（EVM 421018）へ EAS 一式・3 スキーマ・OwnerlessDonationRelayPool・
+///         OwnerlessGasFishRelay を 8 トランザクションで順番にデプロイする Foundry スクリプト（Phase B）。
 ///
-/// 手順（1 つの --sender アカウントから nonce 順に 6 件）:
+/// 手順（1 つの --sender アカウントから nonce 順に 8 件）:
 ///   1. SchemaRegistry
 ///   2. EAS(schemaRegistry)
 ///   3. EIP712Proxy(eas, "EIP712Proxy")
 ///   4. SchemaRegistry.register(イベントバッジスキーマ, address(0), revocable=true)
 ///   5. SchemaRegistry.register(サポーターバッジスキーマ, address(0), revocable=false)
 ///   6. OwnerlessDonationRelayPool(Config)  ※承認済みパラメータ固定
+///   7. SchemaRegistry.register(Gas FISH 連動バッジスキーマ, address(0), revocable=false)
+///   8. OwnerlessGasFishRelay(eas, gasFishSchemaUid, Burns and distributions, Internal operations, 0.1 ether)
+///      ※Gas FISH の 2 宛先は公式メインネットアドレスを定数で固定（非公式・コミュニティ製の中継コントラクト）
 ///
 /// 安全装置:
 ///   - block.chainid == 421018 以外では停止（リハーサル用に PHASE_B_ALLOW_CHAIN_ID で別チェーンを明示許可した場合のみ続行）。
@@ -36,6 +40,14 @@ contract DeployMainnet is Script {
     string public constant SUPPORTER_SCHEMA = "uint8 tier,uint256 amountWei,uint32 donationCount,uint256 cumulativeWei";
     string public constant PROXY_NAME = "EIP712Proxy";
     string public constant PROXY_VERSION = "1.4.0";
+
+    // Gas FISH 連動バッジ（PR #14 で確定した仕様）
+    string public constant GAS_FISH_SCHEMA = "uint8 targetId,uint256 amountWei,uint32 contributionCount,uint256 cumulativeWei";
+    /// @notice targetId 0: Burns and distributions（Gas FISH 公式メインネットアドレス）
+    address public constant GAS_FISH_BURNS_MAINNET = 0xbfc5Dd3A9434BeD286853f03B353eaCde6d84F29;
+    /// @notice targetId 1: Internal operations（Gas FISH 公式メインネットアドレス）
+    address public constant GAS_FISH_INTERNAL_MAINNET = 0x7E99B2886e16F8aC32610b0C8542C01eE7872b12;
+    uint256 public constant GAS_FISH_MIN_AMOUNT = 0.1 ether;
 
     // 承認済みパラメータ（Phase A テストネットと同一）
     uint256 public constant MIN_DONATION = 0.01 ether;
@@ -62,6 +74,8 @@ contract DeployMainnet is Script {
         OwnerlessDonationRelayPool pool;
         bytes32 eventSchemaUid;
         bytes32 supporterSchemaUid;
+        bytes32 gasFishSchemaUid;
+        OwnerlessGasFishRelay gasFishRelay;
         address deployer;
     }
 
@@ -117,6 +131,17 @@ contract DeployMainnet is Script {
                 maxDeadlineWindowSec: MAX_DEADLINE_WINDOW,
                 maxDataBytes: MAX_DATA_BYTES
             })
+        );
+        // 7. Gas FISH badge schema (non-revocable)
+        d.gasFishSchemaUid =
+            d.registry.register(GAS_FISH_SCHEMA, ISchemaResolver(address(0)), false);
+        // 8. OwnerlessGasFishRelay (official Mainnet Gas FISH addresses)
+        d.gasFishRelay = new OwnerlessGasFishRelay(
+            IEAS(address(d.eas)),
+            d.gasFishSchemaUid,
+            payable(GAS_FISH_BURNS_MAINNET),
+            payable(GAS_FISH_INTERNAL_MAINNET),
+            GAS_FISH_MIN_AMOUNT
         );
         vm.stopBroadcast();
 
@@ -176,8 +201,32 @@ contract DeployMainnet is Script {
         _require(p.maxDataBytes() == MAX_DATA_BYTES, "pool.maxDataBytes");
         _require(address(p).balance == 0, "pool balance");
 
-        // CREATE アドレスの事前計算と一致すること
-        _require(address(d.registry) == vm.computeCreateAddress(d.deployer, vm.getNonce(d.deployer) - 6), "create addr registry");
+        // 7. Gas FISH スキーマ
+        SchemaRecord memory gf = d.registry.getSchema(d.gasFishSchemaUid);
+        _require(gf.uid == d.gasFishSchemaUid && d.gasFishSchemaUid != bytes32(0), "gas fish schema uid");
+        _require(d.gasFishSchemaUid != d.eventSchemaUid && d.gasFishSchemaUid != d.supporterSchemaUid, "gas fish schema distinct");
+        _require(keccak256(bytes(gf.schema)) == keccak256(bytes(GAS_FISH_SCHEMA)), "gas fish schema string");
+        _require(address(gf.resolver) == address(0), "gas fish schema resolver");
+        _require(!gf.revocable, "gas fish schema non-revocable");
+
+        // 8. OwnerlessGasFishRelay immutables
+        OwnerlessGasFishRelay g = d.gasFishRelay;
+        _require(address(g).code.length > 0, "gas fish relay code");
+        _require(address(g.eas()) == address(d.eas), "gasFishRelay.eas");
+        _require(g.schemaUid() == d.gasFishSchemaUid, "gasFishRelay.schemaUid");
+        _require(g.burnsAddress() == GAS_FISH_BURNS_MAINNET, "gasFishRelay.burnsAddress");
+        _require(g.internalAddress() == GAS_FISH_INTERNAL_MAINNET, "gasFishRelay.internalAddress");
+        _require(g.minAmountWei() == GAS_FISH_MIN_AMOUNT, "gasFishRelay.minAmountWei");
+        _require(address(g).balance == 0, "gas fish relay balance");
+        _require(address(g) != address(p), "gas fish relay distinct");
+
+        // CREATE アドレスの事前計算と一致すること（8 tx: registry=n, eas=n+1, proxy=n+2, pool=n+5, relay=n+7）
+        uint64 nonceAfter = vm.getNonce(d.deployer);
+        _require(address(d.registry) == vm.computeCreateAddress(d.deployer, nonceAfter - 8), "create addr registry");
+        _require(address(d.eas) == vm.computeCreateAddress(d.deployer, nonceAfter - 7), "create addr eas");
+        _require(address(d.proxy) == vm.computeCreateAddress(d.deployer, nonceAfter - 6), "create addr proxy");
+        _require(address(d.pool) == vm.computeCreateAddress(d.deployer, nonceAfter - 3), "create addr pool");
+        _require(address(d.gasFishRelay) == vm.computeCreateAddress(d.deployer, nonceAfter - 1), "create addr gas fish relay");
     }
 
     function _require(bool ok, string memory what) internal pure {
@@ -191,10 +240,15 @@ contract DeployMainnet is Script {
         console2.log("EAS:                       ", address(d.eas));
         console2.log("EIP712Proxy:               ", address(d.proxy));
         console2.log("OwnerlessDonationRelayPool:", address(d.pool));
+        console2.log("OwnerlessGasFishRelay:     ", address(d.gasFishRelay));
+        console2.log("Gas FISH burns (targetId 0):   ", GAS_FISH_BURNS_MAINNET);
+        console2.log("Gas FISH internal (targetId 1):", GAS_FISH_INTERNAL_MAINNET);
         console2.log("eventSchemaUid:            ");
         console2.logBytes32(d.eventSchemaUid);
         console2.log("supporterSchemaUid:        ");
         console2.logBytes32(d.supporterSchemaUid);
+        console2.log("gasFishSchemaUid:          ");
+        console2.logBytes32(d.gasFishSchemaUid);
         console2.log("deployer nonce before/after:", nonceBefore, vm.getNonce(d.deployer));
         console2.log("All post-deploy checks passed.");
         console2.log("");
@@ -208,12 +262,19 @@ contract DeployMainnet is Script {
                 " --proxy ",
                 vm.toString(address(d.proxy)),
                 " --pool ",
-                vm.toString(address(d.pool))
+                vm.toString(address(d.pool)),
+                " --gas-fish-relay ",
+                vm.toString(address(d.gasFishRelay))
             )
         );
         console2.log(
             string.concat(
-                "  --event-schema ", vm.toString(d.eventSchemaUid), " --supporter-schema ", vm.toString(d.supporterSchemaUid)
+                "  --event-schema ",
+                vm.toString(d.eventSchemaUid),
+                " --supporter-schema ",
+                vm.toString(d.supporterSchemaUid),
+                " --gas-fish-schema ",
+                vm.toString(d.gasFishSchemaUid)
             )
         );
     }

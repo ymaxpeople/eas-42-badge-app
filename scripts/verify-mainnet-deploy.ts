@@ -4,7 +4,8 @@
  * 使い方（リポジトリ直下で実行）:
  *   npx tsx scripts/verify-mainnet-deploy.ts \
  *     --registry 0x... --eas 0x... --proxy 0x... --pool 0x... \
- *     --event-schema 0x... --supporter-schema 0x...
+ *     --event-schema 0x... --supporter-schema 0x... \
+ *     --gas-fish-relay 0x... --gas-fish-schema 0x...
  *   npx tsx scripts/verify-mainnet-deploy.ts --file mainnet-deploy.json
  *
  * 署名・送信は一切行わない。終了コード: 0 = ALL PASS, 1 = FAIL あり, 2 = 引数エラー。
@@ -36,6 +37,7 @@ async function main() {
           ...report,
           chainId: report.chainId.toString(),
           poolBalanceWei: report.poolBalanceWei?.toString() ?? null,
+          gasFishRelayBalanceWei: report.gasFishRelayBalanceWei?.toString() ?? null,
           addresses: parsed.addresses,
         },
         null,

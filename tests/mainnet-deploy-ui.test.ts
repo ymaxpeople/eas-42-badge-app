@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { decodeAbiParameters, decodeFunctionData, getCreateAddress, parseAbi, type Address, type Hex } from "viem";
+import { getAddress, decodeAbiParameters, decodeFunctionData, getCreateAddress, parseAbi, type Address, type Hex } from "viem";
 import {
   ARTIFACT_NAMES,
   EVENT_SCHEMA,
@@ -11,6 +11,11 @@ import {
   MAINNET_ADD_CHAIN_PARAMS,
   POOL_PARAMS,
   STEPS,
+  GAS_FISH_SCHEMA,
+  GAS_FISH_BURNS_MAINNET,
+  GAS_FISH_INTERNAL_MAINNET,
+  GAS_FISH_MIN_AMOUNT_WEI,
+  EXPECTED_GAS_FISH_SCHEMA_UID,
   SUPPORTER_SCHEMA,
   VERIFY_COMMAND,
   buildResultJson,
@@ -63,7 +68,7 @@ describe("mainnet-deploy: artifact loader", () => {
     }
     const r = loadArtifacts(dir);
     expect(r.ok).toBe(false);
-    expect(r.errors.length).toBe(4);
+    expect(r.errors.length).toBe(ARTIFACT_NAMES.length);
     rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -103,8 +108,30 @@ describe("mainnet-deploy: DeployMainnet.s.sol とのパラメータ一致", () =
     expect(parse(constNum("MAX_DATA_BYTES"))).toBe(POOL_PARAMS.maxDataBytes);
   });
 
-  it("ステップは 6 つで順序が固定", () => {
-    expect(STEPS.map((s) => s.key)).toEqual(["registry", "eas", "proxy", "eventSchema", "supporterSchema", "pool"]);
+  it("ステップは 8 つで順序が固定", () => {
+    expect(STEPS.map((s) => s.key)).toEqual([
+      "registry",
+      "eas",
+      "proxy",
+      "eventSchema",
+      "supporterSchema",
+      "pool",
+      "gasFishSchema",
+      "gasFishRelay",
+    ]);
+    expect(STEPS.map((s) => s.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("Gas FISH パラメータが DeployMainnet.s.sol と一致し、公式メインネット宛先である", () => {
+    expect(constStr("GAS_FISH_SCHEMA")).toBe(GAS_FISH_SCHEMA);
+    const addr = (name: string) => sol.match(new RegExp("constant " + name + " = (0x[0-9a-fA-F]{40});"))?.[1]?.toLowerCase();
+    expect(addr("GAS_FISH_BURNS_MAINNET")).toBe(GAS_FISH_BURNS_MAINNET.toLowerCase());
+    expect(addr("GAS_FISH_INTERNAL_MAINNET")).toBe(GAS_FISH_INTERNAL_MAINNET.toLowerCase());
+    expect(GAS_FISH_BURNS_MAINNET).toBe("0xbfc5Dd3A9434BeD286853f03B353eaCde6d84F29");
+    expect(GAS_FISH_INTERNAL_MAINNET).toBe("0x7E99B2886e16F8aC32610b0C8542C01eE7872b12");
+    expect(constNum("GAS_FISH_MIN_AMOUNT")).toBe("0.1 ether");
+    expect(GAS_FISH_MIN_AMOUNT_WEI).toBe(100_000_000_000_000_000n);
+    expect(ARTIFACT_NAMES).toContain("OwnerlessGasFishRelay");
   });
 
   it("メインネット追加パラメータが公式の接続情報と一致", () => {
@@ -119,7 +146,35 @@ describe("mainnet-deploy: トランザクション組み立て", () => {
   const REG = "0x5FbDB2315678afecb367f032d93F642f64180aa3" as Address;
   const EAS = "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512" as Address;
   const PROXY = "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0" as Address;
-  const p = { registry: REG, eas: EAS, proxy: PROXY, eventSchema: EXPECTED_EVENT_SCHEMA_UID, supporterSchema: EXPECTED_SUPPORTER_SCHEMA_UID };
+  const p = { registry: REG, eas: EAS, proxy: PROXY, eventSchema: EXPECTED_EVENT_SCHEMA_UID, supporterSchema: EXPECTED_SUPPORTER_SCHEMA_UID, gasFishSchema: EXPECTED_GAS_FISH_SCHEMA_UID };
+
+  it("Gas FISH スキーマ登録の引数（文字列・resolver 0・revocable=false）が正しい", () => {
+    if (!haveArtifacts) return;
+    const a = artifacts();
+    const abi = parseAbi(["function register(string schema, address resolver, bool revocable) returns (bytes32)"]);
+    const tx = buildStepTx(STEPS[6]!, a, p);
+    expect(tx.to).toBe(REG);
+    expect(decodeFunctionData({ abi, data: tx.data }).args).toEqual([GAS_FISH_SCHEMA, "0x0000000000000000000000000000000000000000", false]);
+  });
+
+  it("OwnerlessGasFishRelay の constructor 引数が公式メインネット宛先・0.1 42 と一致する", () => {
+    if (!haveArtifacts) return;
+    const a = artifacts();
+    const tx = buildStepTx(STEPS[7]!, a, p);
+    expect(tx.to).toBeUndefined();
+    expect(tx.data.startsWith(a.OwnerlessGasFishRelay.bytecode)).toBe(true);
+    const argsHex = ("0x" + tx.data.slice(a.OwnerlessGasFishRelay.bytecode.length)) as Hex;
+    const args = decodeAbiParameters(
+      [{ type: "address" }, { type: "bytes32" }, { type: "address" }, { type: "address" }, { type: "uint256" }],
+      argsHex,
+    );
+    expect(String(args[0]).toLowerCase()).toBe(EAS.toLowerCase());
+    expect(args[1]).toBe(EXPECTED_GAS_FISH_SCHEMA_UID);
+    expect(String(args[2]).toLowerCase()).toBe(GAS_FISH_BURNS_MAINNET.toLowerCase());
+    expect(String(args[3]).toLowerCase()).toBe(GAS_FISH_INTERNAL_MAINNET.toLowerCase());
+    expect(args[4]).toBe(GAS_FISH_MIN_AMOUNT_WEI);
+    expect(() => buildStepTx(STEPS[7]!, a, { ...p, gasFishSchema: undefined })).toThrow(/未完了/);
+  });
 
   it("デプロイ tx は宛先なし、スキーマ登録は SchemaRegistry 宛て", () => {
     if (!haveArtifacts) return;
@@ -187,10 +242,12 @@ describe("mainnet-deploy: トランザクション組み立て", () => {
     const r = predictCreateAddresses(d, 0);
     expect(r.registry).toBe(getCreateAddress({ from: d, nonce: 0n }));
     expect(r.pool).toBe(getCreateAddress({ from: d, nonce: 5n }));
+    expect(r.gasFishRelay).toBe(getCreateAddress({ from: d, nonce: 7n }));
   });
 });
 
 describe("mainnet-deploy: 結果 JSON と手動入力", () => {
+  const GF = getAddress("0xdc64a140aa3e981100a9beca4e685f962f0cf6c9");
   const full = {
     registry: "0x5FbDB2315678afecb367f032d93F642f64180aa3" as Address,
     eas: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512" as Address,
@@ -198,7 +255,10 @@ describe("mainnet-deploy: 結果 JSON と手動入力", () => {
     pool: "0x5FC8d32690cc91D4c39d9d3abcBD16989F875707" as Address,
     eventSchema: EXPECTED_EVENT_SCHEMA_UID,
     supporterSchema: EXPECTED_SUPPORTER_SCHEMA_UID,
+    gasFishSchema: EXPECTED_GAS_FISH_SCHEMA_UID,
+    gasFishRelay: GF,
   };
+  void GF;
 
   it("結果 JSON は verify-mainnet-deploy.ts --file でそのまま読める", () => {
     const json = buildResultJson(full, { registry: ("0x" + "11".repeat(32)) as Hex }, full.registry, new Date("2026-12-23T00:00:00Z"));
@@ -210,11 +270,16 @@ describe("mainnet-deploy: 結果 JSON と手動入力", () => {
     expect(parsed.addresses.pool).toBe(full.pool);
     expect(parsed.addresses.eventSchemaUid).toBe(EXPECTED_EVENT_SCHEMA_UID);
     expect(parsed.addresses.supporterSchemaUid).toBe(EXPECTED_SUPPORTER_SCHEMA_UID);
+    expect(parsed.addresses.gasFishSchemaUid).toBe(EXPECTED_GAS_FISH_SCHEMA_UID);
+    expect(parsed.addresses.gasFishRelay).toBe(GF);
+    expect(json.gasFishSchemaUid).toBe(EXPECTED_GAS_FISH_SCHEMA_UID);
     expect(VERIFY_COMMAND).toBe("npx tsx scripts/verify-mainnet-deploy.ts --file mainnet-deploy-result.json");
   });
 
   it("未完了なら結果 JSON を作らない", () => {
     expect(isComplete({ ...full, pool: undefined })).toBe(false);
+    expect(isComplete({ ...full, gasFishRelay: undefined })).toBe(false);
+    expect(isComplete({ ...full, gasFishSchema: undefined })).toBe(false);
     expect(() => buildResultJson({ ...full, pool: undefined }, {}, null)).toThrow(/完了/);
   });
 
@@ -224,6 +289,10 @@ describe("mainnet-deploy: 結果 JSON と手動入力", () => {
     expect(validateManualValue(STEPS[3]!, EXPECTED_EVENT_SCHEMA_UID.toUpperCase().replace("0X", "0x")).ok).toBe(true);
     expect(validateManualValue(STEPS[3]!, EXPECTED_SUPPORTER_SCHEMA_UID).ok).toBe(false);
     expect(validateManualValue(STEPS[4]!, EXPECTED_SUPPORTER_SCHEMA_UID).ok).toBe(true);
+    expect(validateManualValue(STEPS[6]!, EXPECTED_GAS_FISH_SCHEMA_UID).ok).toBe(true);
+    expect(validateManualValue(STEPS[6]!, EXPECTED_SUPPORTER_SCHEMA_UID).ok).toBe(false);
+    expect(validateManualValue(STEPS[5]!, EXPECTED_GAS_FISH_SCHEMA_UID).ok).toBe(false);
+    expect(validateManualValue(STEPS[7]!, GF.toLowerCase())).toEqual({ ok: true, value: GF });
   });
 
   it("Registered ログから UID を取り出す（他コントラクトのログは無視）", () => {

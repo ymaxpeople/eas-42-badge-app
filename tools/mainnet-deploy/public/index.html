@@ -12,7 +12,7 @@
   <body>
     <header class="top">
       <h1>Phase B: 42 Chain メインネット デプロイ</h1>
-      <p class="sub">ローカル専用ツール（127.0.0.1）・MetaMask で 6 トランザクションを順番に署名します</p>
+      <p class="sub">ローカル専用ツール（127.0.0.1）・MetaMask で 8 トランザクションを順番に署名します</p>
     </header>
 
     <main>
@@ -48,8 +48,9 @@
       </section>
 
       <section class="card" aria-labelledby="steps-h">
-        <h2 id="steps-h">3. 6 ステップのデプロイ</h2>
+        <h2 id="steps-h">3. 8 ステップのデプロイ</h2>
         <p class="note">上から順番に実行します。途中でページを再読み込みしても進捗は保存されます（このブラウザの localStorage）。</p>
+        <div id="predeploy-confirm" class="note" aria-live="polite"></div>
         <div id="predicted" class="note"></div>
         <ol id="steps" class="steps"></ol>
         <div class="row">
@@ -59,7 +60,7 @@
 
       <section class="card" id="export-card" aria-labelledby="export-h">
         <h2 id="export-h">4. 検証用の出力</h2>
-        <p id="export-status" class="note">6 ステップがすべて完了すると、結果 JSON をダウンロードできます。</p>
+        <p id="export-status" class="note">8 ステップがすべて完了すると、結果 JSON をダウンロードできます。</p>
         <div class="row">
           <button id="btn-download" class="primary" type="button" disabled>結果 JSON をダウンロード（mainnet-deploy-result.json）</button>
         </div>

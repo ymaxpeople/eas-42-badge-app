@@ -4,7 +4,7 @@
  * - 42 Chain メインネットをフォークしたローカル anvil（chainId 421018）に対してのみ実行する。
  * - Puppeteer で本物のブラウザ UI を開き、window.ethereum をモック EIP-1193 プロバイダに差し替える。
  *   モックは Node 側でローカル anvil のテストアカウント（eth_sendTransaction）へ転送する。
- * - 6 ステップを UI 上でクリックし、結果 JSON をダウンロードして
+ * - 8 ステップを UI 上でクリックし、結果 JSON をダウンロードして
  *   scripts/verify-mainnet-deploy.ts を同じ anvil RPC に対して実行する。
  * - メインネットへは一切送信しない（フォーク元からの読み取りのみ）。
  *
@@ -196,6 +196,7 @@ async function main() {
 
     await page.goto(UI_URL, { waitUntil: "networkidle0" });
     await page.waitForFunction("window.__phaseBReady === true");
+    note("predeploy confirm: " + (await page.$eval("#predeploy-confirm", (e) => (e.textContent || "").replace(/\s+/g, " "))));
     note("artifacts: " + (await page.$eval("#artifacts-status", (e) => e.textContent)));
     await page.screenshot({ path: resolve(OUT, "01-initial.png"), fullPage: true });
 
@@ -212,7 +213,7 @@ async function main() {
     note("predicted: " + predicted.join(" | "));
     await page.screenshot({ path: resolve(OUT, "03-connected-mainnet.png"), fullPage: true });
 
-    for (let i = 1; i <= 6; i++) {
+    for (let i = 1; i <= 8; i++) {
       const sel = "#step-" + i + " button[data-action=send]";
       await page.waitForSelector(sel + ":not([disabled])", { timeout: 30000 });
       await page.click(sel);
@@ -224,6 +225,21 @@ async function main() {
       const v = await page.$eval("#step-" + i + " [data-value]", (e) => e.textContent);
       const links = await page.$$eval("#step-" + i + " a", (as) => as.map((a) => (a as HTMLAnchorElement).href));
       note("step " + i + " done: " + v + " links=" + links.join(" "));
+      if (i === 6) {
+        // 既存 6 tx 完了後にもう一度再読み込みし、Gas FISH のステップ 7・8 へ再開できることを確認
+        await page.reload({ waitUntil: "networkidle0" });
+        await page.waitForFunction("window.__phaseBReady === true");
+        const kept6 = await page.$$eval("[data-value]", (els) => els.length);
+        note("reload after step 6: completed values shown = " + kept6);
+        if (kept6 !== 6) throw new Error("progress not persisted across reload after step 6");
+        const next = await page.$eval("#step-7", (e) => e.className);
+        note("reload after step 6: step 7 class = " + next);
+        await page.screenshot({ path: resolve(OUT, "04b-reload-resume-step7.png"), fullPage: true });
+      }
+      if (i === 8) {
+        const gf = await page.$$eval("#gas-fish-params td", (els) => els.map((e) => e.textContent));
+        note("step 8 card Gas FISH params: " + gf.join(" | "));
+      }
       if (i === 3) {
         // 途中で再読み込みして進捗が保持されることを確認
         await page.reload({ waitUntil: "networkidle0" });
@@ -260,7 +276,8 @@ async function main() {
     writeFileSync(resolve(OUT, "verify-output.txt"), out);
     const summary = out.split("\n").find((l) => l.startsWith("結果:"));
     note("verify-mainnet-deploy.ts: " + summary);
-    if (!summary || !summary.includes("ALL PASS") || !summary.includes("PASS 41 / 全 41")) {
+    const m = summary?.match(/PASS (\d+) \/ 全 (\d+)/);
+    if (!summary || !summary.includes("ALL PASS") || !m || m[1] !== m[2]) {
       exitCode = 1;
       note("VERIFY FAILED");
     }
