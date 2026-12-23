@@ -1384,16 +1384,197 @@ summary:focus-visible {
   outline-offset: 2px;
 }
 
+/* ================================================================
+ * Gas FISH 送金連動バッジ (#/give) ・ 5 項目ナビ
+ * ================================================================ */
+
+/* 5 項目ナビ：380px・360px・4 言語で 1 行に収める（設計書 1.2） */
 .nav-bar {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nav-bar::-webkit-scrollbar {
+  display: none;
 }
 .nav-bar .nav-item {
+  white-space: nowrap;
+  flex: 0 0 auto;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
 }
 @media (max-width: 480px) {
   .nav-bar {
-    gap: 6px 14px;
+    gap: 6px 12px;
+  }
+}
+@media (max-width: 360px) {
+  .nav-bar {
+    gap: 6px 8px;
+  }
+  .nav-bar .nav-item {
+    font-size: 11.5px;
+  }
+}
+
+/* ホームの寄付 / Gas FISH 2 行棲み分け説明（設計書 1.3） */
+.home-support-hints {
+  margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.home-support-hints p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+.home-support-hints strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* #/give 上部の非公式注記（設計書 1.4） */
+.give-notice {
+  margin: 14px 0 4px;
+  padding: 12px 14px;
+  background: var(--card-2);
+  border-left: 3px solid var(--line);
+  border-radius: var(--r-input);
+  font-size: var(--fs-sm, 12.5px);
+  line-height: 1.6;
+  color: var(--ink);
+}
+.give-notice p {
+  margin: 0;
+}
+.give-notice p + p {
+  margin-top: 4px;
+}
+.give-notice-title {
+  font-weight: 700;
+}
+
+/* #/give 宛先 2 択カード（設計書 3.2） */
+.give-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.give-targets legend {
+  padding: 0;
+  margin: 0 0 10px;
+}
+.give-target {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  min-height: 44px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface, var(--card));
+  cursor: pointer;
+}
+.give-target input[type="radio"] {
+  margin-top: 3px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.give-target:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--bg);
+}
+.give-target:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.give-target:has(input:disabled) {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.give-target-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.give-target-label {
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: var(--ink);
+}
+.give-target-addr {
+  font-size: 0.82rem;
+  color: var(--sub);
+}
+.give-mock-badge {
+  display: inline-block;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--sub);
+  background: var(--card-2);
+}
+.give-target-detail {
+  margin: 12px 0 0;
+  font-size: 0.86rem;
+  color: var(--sub);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.give-target-detail strong {
+  color: var(--ink);
+}
+.give-addr-skeleton {
+  display: inline-block;
+  width: 140px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  vertical-align: middle;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+/* #/give 非活性理由・完了後アクション・結果内カードはみ出し防止 */
+.give-why {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--sub);
+}
+.give-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.cert-sub-line {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--cert-sub);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+[data-give-state] .cert-wrap,
+[data-give-state] .cert-card {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .give-addr-skeleton {
+    animation: none;
   }
 }

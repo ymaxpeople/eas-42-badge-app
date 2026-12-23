@@ -3,8 +3,9 @@
  * 文言は辞書（src/locales/*.ts）から t() で引く。オンチェーンの値（イベント名・カテゴリ・説明）、アドレス、UID、Tx は翻訳しない。
  * 見た目は src/style.css（CSS 変数）側で決まる。マークアップの構造とクラス名はここに集約している。
  */
-import { addressUrl, NATIVE_SYMBOL, txUrl } from "./chain";
+import { addressUrl, GAS_FISH_SCHEMA_STRING, NATIVE_SYMBOL, txUrl } from "./chain";
 import { formatTokenAmount, POOL_PARAMS, type ByteCountStatus, type PoolState } from "./pool";
+import { GAS_FISH_MAINNET_ADDRESSES, gasFishTargetLabel, TARGET_BURNS, TARGET_INTERNAL } from "./gasFish";
 import type { Badge } from "./badges";
 import { formatEther, type Hex } from "viem";
 import type { BadgeStatus, ExpiryPreset } from "./expiry";
@@ -85,8 +86,10 @@ export function classifyError(err: unknown): AppErrorCode {
   if (/PoolBalanceInsufficient/i.test(raw)) return "pool-balance-insufficient";
   if (/ReimbursementTransferFailed/i.test(raw)) return "reimbursement-failed";
   if (/DonationBelowMinimum/i.test(raw)) return "donation-below-min";
+  if (/AmountBelowMinimum/i.test(raw)) return "give-below-min";
+  if (/InvalidTarget/i.test(raw)) return "invalid-target";
   if (/DirectTransferNotAllowed/i.test(raw)) return "direct-transfer-not-allowed";
-  if (/reverted|execution reverted/i.test(raw)) return "tx-failed";
+  if (/ForwardFailed|ContributionCountOverflow|reverted|execution reverted/i.test(raw)) return "tx-failed";
   if (/network|fetch|timeout|ECONN|HTTP request failed/i.test(raw)) return "network";
   return "unknown";
 }
@@ -128,16 +131,36 @@ export function friendlyError(err: unknown): FriendlyError {
     case "pool-balance-insufficient": return pair("error.poolLowBalanceTitle", "error.poolLowBalanceBody");
     case "reimbursement-failed": return pair("error.reimbursementFailedTitle", "error.reimbursementFailedBody", "retry");
     case "donation-below-min": return { code, title: t("error.donationBelowMinTitle"), body: t("error.donationBelowMinBody", { unit: NATIVE_SYMBOL }), raw };
+    case "give-below-min": return { code, title: t("error.giveBelowMinTitle"), body: t("error.giveBelowMinBody", { min: vars?.min ?? "0.1", unit: vars?.unit ?? NATIVE_SYMBOL }), raw };
+    case "invalid-target": return pair("error.invalidTargetTitle", "error.invalidTargetBody");
     case "direct-transfer-not-allowed": return pair("error.directTransferTitle", "error.directTransferBody");
     default: return pair("error.genericTitle", "error.genericBody");
   }
 }
 
-export function renderErrorNotice(err: unknown, opts: { allowSwitchMode?: boolean; context?: "donate" } = {}): string {
+export function renderErrorNotice(err: unknown, opts: { allowSwitchMode?: boolean; context?: "donate" | "give" } = {}): string {
   const f = friendlyError(err);
   const allowSwitch = opts.allowSwitchMode !== false;
-  // 寄付画面の残高不足は、署名モードの案内を含まない寄付専用の説明にする
-  const body = opts.context === "donate" && f.code === "insufficient-funds" ? t("error.insufficientBodyDonate") : f.body;
+  let title = f.title;
+  let body = f.body;
+  if (opts.context === "donate" && f.code === "insufficient-funds") {
+    body = t("error.insufficientBodyDonate");
+  } else if (opts.context === "give") {
+    if (f.code === "insufficient-funds") {
+      title = t("error.insufficientTitleGive");
+      body = t("error.insufficientBodyGive", { unit: NATIVE_SYMBOL });
+    } else if (f.code === "wallet-rejected") {
+      body = t("error.rejectedBodyGive");
+    } else if (f.code === "tx-failed") {
+      body = t("error.txFailedBodyGive");
+    } else if (f.code === "network") {
+      body = t("error.networkBodyGive");
+    } else if (f.code === "direct-transfer-not-allowed") {
+      body = t("error.directTransferBodyGive");
+    } else if (f.code === "unknown") {
+      body = t("error.genericBodyGive");
+    }
+  }
   const action =
     f.action === "switch-mode" && !allowSwitch
       ? ""
@@ -148,7 +171,7 @@ export function renderErrorNotice(err: unknown, opts: { allowSwitchMode?: boolea
         : "";
   return renderNotice(
     "danger",
-    f.title,
+    title,
     `${esc(body)}${f.code === "insufficient-funds" ? `<br>${esc(t("error.insufficientFaucet"))}` : ""}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
     `data-error="true" data-error-code="${f.code}"`,
   );
@@ -343,15 +366,32 @@ function stateLine(b: Badge): string {
 /** バッジ本文（イベント名・カテゴリ・説明）はオンチェーンの値なので翻訳しない。 */
 export function renderBadgeCard(
   b: Badge,
-  ctx: { account: string | null; pendingSignature?: boolean; pendingRelay?: boolean; allowMute?: boolean; muted?: boolean },
+  ctx: {
+    account: string | null;
+    pendingSignature?: boolean;
+    pendingRelay?: boolean;
+    allowMute?: boolean;
+    muted?: boolean;
+    gasFishTargets?: { burns?: string; internal?: string };
+  },
 ): string {
   const isSupporter = b.badgeType === "supporter" && !!b.supporter;
+  const isGasFish = b.badgeType === "gasfish" && !!b.gasfish;
   const sup = b.supporter;
+  const gf = b.gasfish;
   const d = b.data;
-  const title = isSupporter ? t("supporter.title") : d ? d.eventName : t("card.undecodable");
+  const gfTargetLabel = gf ? (gasFishTargetLabel(gf.targetId) ?? t("gasfish.unknownTarget", { n: gf.targetId })) : "";
+  const gfDestAddr = gf
+    ? gf.targetId === TARGET_BURNS
+      ? ctx.gasFishTargets?.burns ?? GAS_FISH_MAINNET_ADDRESSES[TARGET_BURNS]
+      : gf.targetId === TARGET_INTERNAL
+        ? ctx.gasFishTargets?.internal ?? GAS_FISH_MAINNET_ADDRESSES[TARGET_INTERNAL]
+        : null
+    : null;
+  const title = isSupporter ? t("supporter.title") : isGasFish ? t("gasfish.title") : d ? d.eventName : t("card.undecodable");
   const isZeroUid = /^0x0+$/.test(b.uid);
   const revokeBtn =
-    !ctx.pendingSignature && !isSupporter && canRevoke(b, ctx.account)
+    !ctx.pendingSignature && !isSupporter && !isGasFish && canRevoke(b, ctx.account)
       ? `<button class="btn small danger" type="button" data-revoke-open="${b.uid}" data-revoke-kind="${b.delegatedViaProxy ? "signed" : "direct"}" ${
           b.delegatedViaProxy ? `data-revoke-sign="${b.uid}"` : `data-revoke-direct="${b.uid}"`
         }>${esc(t("card.revokeButton"))}</button>`
@@ -360,15 +400,16 @@ export function renderBadgeCard(
   const exHref = b.txHash ? txUrl(b.txHash) : addressUrl(b.recipient);
   const certHtml = renderCertificateCard({
     kind: "issued",
-    badgeType: isSupporter ? "supporter" : "event",
+    badgeType: isSupporter ? "supporter" : isGasFish ? "gasfish" : "event",
     supporterTier: sup?.tier,
+    gasFishTag: isGasFish ? gfTargetLabel : undefined,
     eventName: title,
-    category: isSupporter ? t("supporter.typeLabel") : d ? d.category : "",
+    category: isSupporter ? t("supporter.typeLabel") : isGasFish ? t("gasfish.typeLabel") : d ? d.category : "",
     certNo: isZeroUid ? "LOCAL" : shortUid(b.uid),
     recipient: b.recipient,
     recipientTitle: b.recipient,
     issuedDate: fmtShortDate(b.time),
-    status: pending ? "pending" : isSupporter ? "valid" : b.status,
+    status: pending ? "pending" : isSupporter || isGasFish ? "valid" : b.status,
   });
   const supporterLine =
     isSupporter && sup
@@ -382,6 +423,18 @@ export function renderBadgeCard(
           <span class="badge-nonrevocable">${esc(t("supporter.nonRevocable"))}</span>
         </div>`
       : "";
+  const gasFishLine =
+    isGasFish && gf
+      ? `<div class="badge-supporter-line">
+          <span>${esc(t("gasfish.cardLine", {
+            amount: formatTokenAmount(gf.amountWei),
+            unit: NATIVE_SYMBOL,
+            n: gf.contributionCount,
+            cumulative: formatTokenAmount(gf.cumulativeWei),
+          }))}</span>
+          <span class="badge-nonrevocable">${esc(t("gasfish.nonRevocable"))}</span>
+        </div>`
+      : "";
   const muteAction =
     ctx.allowMute && !pending && !isZeroUid
       ? ctx.muted
@@ -390,14 +443,16 @@ export function renderBadgeCard(
       : "";
   const pendingNoteText = ctx.pendingRelay ? t("pool.pendingRelayNote") : t("card.pendingChainNote");
 
+  const isSpecial = isSupporter || isGasFish;
   return `
-    <article class="badge-card${isSupporter ? " badge-card--supporter" : ""}" data-uid="${b.uid}" data-badge-type="${isSupporter ? "supporter" : "event"}" data-badge-status="${pending ? "pending" : b.status}"${pending ? ' data-pending-signature="true"' : ""}${ctx.muted ? ' data-muted="true"' : ""}>
+    <article class="badge-card${isSupporter ? " badge-card--supporter" : isGasFish ? " badge-card--gasfish" : ""}" data-uid="${b.uid}" data-badge-type="${isSupporter ? "supporter" : isGasFish ? "gasfish" : "event"}" data-badge-status="${pending ? "pending" : b.status}"${pending ? ' data-pending-signature="true"' : ""}${ctx.muted ? ' data-muted="true"' : ""}>
       ${certHtml}
       <div class="badge-below">
         ${pending ? `<p class="badge-pending-note">${icon("i-clock")}${esc(t("home.issuedPendingTag"))}</p>` : ""}
         ${supporterLine}
-        ${!isSupporter && d && d.description ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
-        ${isSupporter ? "" : `<p class="badge-state-line">${pending ? pendingStateLine(b) : stateLine(b)}</p>`}
+        ${gasFishLine}
+        ${!isSpecial && d && d.description ? `<p class="badge-desc" lang="">${esc(d.description)}</p>` : ""}
+        ${isSpecial ? "" : `<p class="badge-state-line">${pending ? pendingStateLine(b) : stateLine(b)}</p>`}
         ${pending ? `<p class="badge-pending-chain-note" data-pending-note>${icon("i-info")}<span>${esc(pendingNoteText)}</span></p>` : ""}
         <div class="badge-foot">
           ${pending ? "" : `<a class="btn small" href="${esc(exHref)}" target="_blank" rel="noopener noreferrer">${esc(t("card.viewOnExplorer"))}${icon("i-ext")}</a>`}
@@ -410,13 +465,15 @@ export function renderBadgeCard(
             ${isZeroUid ? "" : `<dt>${esc(t("card.uid"))}</dt><dd class="mono">${b.uid}</dd>`}
             ${b.txHash ? `<dt>${esc(t("card.issueTx"))}</dt><dd class="mono">${link(txUrl(b.txHash), b.txHash)}</dd>` : ""}
             <dt>${esc(t("card.recipient"))}</dt><dd class="mono">${esc(b.recipient)}</dd>
-            <dt>${esc(t("card.issuer"))}</dt><dd>${isSupporter ? `<span>${esc(t("supporter.issuerLabel"))}</span><br>` : ""}${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd>
+            <dt>${esc(t("card.issuer"))}</dt><dd>${isSupporter ? `<span>${esc(t("supporter.issuerLabel"))}</span><br>` : isGasFish ? `<span>${esc(t("gasfish.issuerLabel"))}</span><br>` : ""}${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd>
+            ${isGasFish ? `<dt>${esc(t("give.targetAddressLabel"))}</dt><dd><span>${esc(gfTargetLabel)}</span>${gfDestAddr ? `<br>${renderAddress(gfDestAddr, { full: true })}` : ""}</dd><dt>${esc(t("techGasFish.schema"))}</dt><dd class="mono">${esc(GAS_FISH_SCHEMA_STRING)}</dd><dt>${esc(t("card.statusLabel"))}</dt><dd>${esc(t("gasfish.nonRevocable"))} (revocable=false)</dd>` : ""}
             ${isSupporter ? `<dt>${esc(t("techPool.supporterSchema"))}</dt><dd>${esc(t("supporter.schemaLabel"))}</dd><dt>${esc(t("card.statusLabel"))}</dt><dd>${esc(t("supporter.nonRevocable"))} (revocable=false)</dd>` : ""}
             <dt>${esc(t("card.issuedAt"))}</dt><dd>${esc(fmtTime(b.time))}</dd>
-            ${isSupporter ? "" : `<dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>`}
+            ${isGasFish ? `<dt>${esc(t("techGasFish.noteLabel"))}</dt><dd>${esc(t("give.unofficialLabel"))}</dd>` : ""}
+            ${isSpecial ? "" : `<dt>${esc(t("card.delivery"))}</dt><dd>${esc(t(b.delegatedViaProxy ? "card.deliverySigned" : "card.deliveryDirect"))}</dd>`}
             ${b.revocationTime !== 0n ? `<dt>${esc(t("card.revokedAt"))}</dt><dd>${esc(fmtTime(b.revocationTime))}</dd>` : ""}
-            ${isSupporter ? "" : `<dt>${esc(t("card.statusLabel"))}</dt><dd>${pending ? "pending" : b.status}${b.revocable ? "" : " (revocable=false)"}</dd>`}
-            ${!isSupporter && !d ? `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>` : ""}
+            ${isSpecial ? "" : `<dt>${esc(t("card.statusLabel"))}</dt><dd>${pending ? "pending" : b.status}${b.revocable ? "" : " (revocable=false)"}</dd>`}
+            ${!isSpecial && !d ? `<dt>${esc(t("card.rawData"))}</dt><dd class="mono">${esc(b.rawData)}</dd>` : ""}
           </dl></div></details>
       </div>
     </article>`;
