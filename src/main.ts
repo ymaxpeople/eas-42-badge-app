@@ -9,13 +9,38 @@ import {
   NATIVE_SYMBOL,
   OWNERLESS_POOL_ADDRESS,
   SCHEMA_REGISTRY_ADDRESS,
+  GAS_FISH_SCHEMA_STRING,
   SUPPORTER_SCHEMA_STRING,
   SUPPORTER_SCHEMA_UID,
   TESTNET_CHAIN_ID,
   addressUrl,
+  getGasFishRelayAddress,
+  getGasFishSchemaUid,
+  setRuntimeGasFishOverride,
   testnetChain,
   txUrl,
 } from "./chain";
+import {
+  DEFAULT_GAS_FISH_MIN_WEI,
+  DEFAULT_GAS_FISH_PRESET,
+  GAS_FISH_PRESETS,
+  GAS_FISH_TARGET_LABELS,
+  OWNERLESS_GAS_FISH_RELAY_ABI,
+  TARGET_BURNS,
+  TARGET_INTERNAL,
+  decodeGasFishContributedLog,
+  fetchContributorStats,
+  fetchGasFishConfig,
+  gasFishTargetLabel,
+  isMainnetOfficialTargetAddress,
+  parseGasFishInput,
+  parseRouteFromHash,
+  parseTabAttr,
+  tabToHash,
+  type AppTab,
+  type GasFishContractConfig,
+  type GasFishTargetId,
+} from "./gasFish";
 import { easAbi, proxyAbi, schemaRegistryAbi } from "./abi";
 import { connectWallet, currentChainId, ensureChain, getProvider, signTypedDataV4, watchWallet, type EthereumProvider } from "./wallet";
 import { assertExpectedBadgeSchema, encodeBadgeData, type BadgeData } from "./schema";
@@ -74,6 +99,7 @@ import {
   icon,
   link,
   renderAddress,
+  renderCopyButton,
   renderBadgeCard,
   renderBulkCheck,
   renderBulkFeedback,
@@ -144,6 +170,23 @@ type DonateOut =
     }
   | { kind: "error"; err: unknown };
 
+type GiveOut =
+  | { kind: "signing" }
+  | { kind: "submitted"; txHash: Hex }
+  | {
+      kind: "confirmed";
+      txHash: Hex;
+      uid: Hex;
+      targetId: GasFishTargetId;
+      amountWei: bigint;
+      contributionCount: number | null;
+      cumulativeWei: bigint | null;
+      gasFeeWei: bigint;
+      confirmedAtSec: number;
+      contributor: Address;
+    }
+  | { kind: "error"; err: unknown };
+
 /** まとめて発行の途中経過（署名の再開に使う）。署名はウォレットで 1 件ずつ行い、完了分をここに溜める。 */
 type BulkSession = {
   recipients: Address[];
@@ -184,8 +227,9 @@ const state = {
   connecting: false,
   connectError: null as ConnectError | null,
   balance: null as bigint | null,
+  balanceState: "idle" as "idle" | "loading" | "ok" | "error",
   modeTouched: false,
-  tab: (location.hash.startsWith("#/view") ? "view" : location.hash.startsWith("#/issue") ? "issue" : location.hash.startsWith("#/donate") ? "donate" : "home") as "home" | "issue" | "view" | "donate",
+  tab: parseRouteFromHash(location.hash).tab as AppTab,
   mode: "A" as "A" | "P" | "B",
   poolDeadlineSec: POOL_PARAMS.defaultDeadlineWindowSec as number,
   pool: { availability: "loading" } as PoolState,
@@ -197,6 +241,20 @@ const state = {
     donorCount: 0,
     donorCumulativeWei: 0n,
     out: null as DonateOut | null,
+  },
+  give: {
+    targetId: TARGET_BURNS as GasFishTargetId,
+    preset: DEFAULT_GAS_FISH_PRESET as "0.1" | "1" | "5" | "custom",
+    custom: "",
+    configState: "loading" as "loading" | "ok" | "unavailable" | "error",
+    config: null as GasFishContractConfig | null,
+    gasState: "idle" as "idle" | "estimating" | "ok" | "error",
+    gasFee: null as bigint | null,
+    statsState: "idle" as "idle" | "loading" | "ok" | "error",
+    contributorCount: 0,
+    contributorCumulativeWei: 0n,
+    busy: false,
+    out: null as GiveOut | null,
   },
   mute: {
     uids: readMutedBadges(),
@@ -340,6 +398,7 @@ function renderTech(): string {
       <dt>${esc(t("techPool.supporterSchemaUid"))}</dt><dd class="mono">${SUPPORTER_SCHEMA_UID}</dd>
       <dt>${esc(t("techPool.supporterSchema"))}</dt><dd class="mono">${esc(SUPPORTER_SCHEMA_STRING)}</dd>
       <dt>${esc(t("techPool.poolParams"))}</dt><dd>${esc(t("techPool.poolParamsValue", { unit: NATIVE_SYMBOL }))}</dd>
+      ${renderTechGasFishRows()}
       <dt>${esc(t("tech.source"))}</dt><dd id="view-source">${esc(viewSourceText())}</dd>
     </dl></div></details>`;
 }
@@ -349,7 +408,7 @@ function render(focusId?: string) {
   readIssueForm();
   if ($("v-address")) state.view.address = fieldVal("v-address");
   if ($("home-address")) state.home.searchAddr = fieldVal("home-address");
-  const navBtn = (id: "home" | "issue" | "view" | "donate", labelKey: string) =>
+  const navBtn = (id: AppTab, labelKey: string) =>
     `<button class="nav-item" type="button" id="tab-${id}" data-tab="${id}"${state.tab === id ? ' aria-current="page"' : ""}>${esc(t(labelKey))}</button>`;
   app.innerHTML = `
     <div class="env-banner">${icon("i-info")}${esc(t("env.banner"))}</div>
@@ -368,9 +427,10 @@ function render(focusId?: string) {
         ${navBtn("issue", "tabs.issue")}
         ${navBtn("view", "tabs.view")}
         ${navBtn("donate", "tabs.donate")}
+        ${navBtn("give", "tabs.give")}
       </nav>
       <div id="banners">${renderBanners()}</div>
-      <main id="main">${state.tab === "home" ? renderHome() : state.tab === "issue" ? renderIssue() : state.tab === "donate" ? renderDonate() : renderView()}</main>
+      <main id="main">${state.tab === "home" ? renderHome() : state.tab === "issue" ? renderIssue() : state.tab === "donate" ? renderDonate() : state.tab === "give" ? renderGive() : renderView()}</main>
       ${renderTech()}
       <footer class="footer">${renderLangSwitcher()}<p>${esc(t("footer.localOnly"))}</p></footer>
     </div>`;
@@ -380,6 +440,7 @@ function render(focusId?: string) {
   }
   else if (state.tab === "view") syncView();
   else if (state.tab === "donate") void estimateDonateGas();
+  else if (state.tab === "give") void ensureGiveLoaded();
   if (focusId) $(focusId)?.focus();
 }
 
@@ -395,7 +456,7 @@ function renderHomeReceived(): string {
     return `<div class="empty-box"><p class="hint">${esc(t("home.receivedEmpty"))}</p><div class="actions"><a class="btn small primary" href="#/issue" data-tab="issue">${esc(t("home.receivedEmptyIssue"))}</a><button class="btn small" type="button" data-tab="view">${esc(t("home.receivedEmptyAction"))}</button></div></div>`;
   }
   const { visible, muted } = partitionMutedBadges(r.badges, state.mute.uids);
-  return `${renderMuteToast()}<div class="badge-list">${visible.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true })).join("")}</div>${renderMutedSection(muted)}`;
+  return `${renderMuteToast()}<div class="badge-list">${visible.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true, gasFishTargets: currentGasFishTargets() })).join("")}</div>${renderMutedSection(muted)}`;
 }
 
 function renderHomeIssued(): string {
@@ -440,6 +501,7 @@ function renderHome(): string {
           <button class="btn primary" type="button" data-action="connect-to-issue">${esc(t("home.issueCtaButton"))}</button>
         </div>
         <p class="home-donate-hint">${esc(t("home.donateLead"))} <a href="#/donate" data-tab="donate">${esc(t("home.donateLink"))}</a></p>
+        <p class="home-donate-hint">${esc(t("home.giveLead"))} <a href="#/give" data-tab="give">${esc(t("home.giveLink"))}</a></p>
       </section>`;
   }
   const connStatus = wrongNetwork()
@@ -452,6 +514,11 @@ function renderHome(): string {
         <button class="btn primary" type="button" data-tab="issue">${esc(t("home.actionIssue"))}</button>
         <button class="btn" type="button" data-tab="view">${esc(t("home.actionView"))}</button>
         <button class="btn" type="button" data-tab="donate" id="btn-home-donate">${esc(t("home.donateBtn"))}</button>
+        <button class="btn" type="button" data-tab="give" id="btn-home-give">${esc(t("home.giveBtn"))}</button>
+      </div>
+      <div class="home-support-hints">
+        <p>${formatBoldLead(t("home.donateHintShort"))}</p>
+        <p>${formatBoldLead(t("home.giveHintShort"))}</p>
       </div>
     </section>
     <section class="home-sec" aria-labelledby="h-home-received">
@@ -1045,12 +1112,16 @@ function collectIssue(): { f: BadgeData; recipient: Address; expirationTime: big
 async function refreshBalance(autoMode = true) {
   if (!state.account) {
     state.balance = null;
+    state.balanceState = "idle";
     return;
   }
+  state.balanceState = "loading";
   try {
     state.balance = await publicClient.getBalance({ address: state.account });
+    state.balanceState = "ok";
   } catch {
     state.balance = null;
+    state.balanceState = "error";
   }
   // 残高 0 なら署名モードを自動選択（ユーザーが手で選んだ後は上書きしない）
   if (autoMode && state.balance === 0n && !state.modeTouched) state.mode = "B";
@@ -1091,6 +1162,7 @@ async function doConnect() {
     state.connecting = false;
     render();
     if (state.tab === "home" && state.account) ensureHomeLoaded();
+    if (state.account) void refreshGasFishStats();
   }
 }
 
@@ -1678,7 +1750,7 @@ function renderViewResult(): string {
       .map(([k, l]) => `<button type="button" data-filter="${k}" aria-pressed="${v.filter === k}">${esc(l)}<span class="n">${c[k]}</span></button>`)
       .join("")}</div>
     ${connectHint}
-    ${shown.length === 0 ? `<p class="hint">${esc(t("view.noneInFilter"))}</p>` : `<div class="badge-list">${shown.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true })).join("")}</div>`}
+    ${shown.length === 0 ? `<p class="hint">${esc(t("view.noneInFilter"))}</p>` : `<div class="badge-list">${shown.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true, gasFishTargets: currentGasFishTargets() })).join("")}</div>`}
     ${renderMutedSection(muted)}`;
 }
 
@@ -1972,12 +2044,12 @@ function flashCopied(btn: HTMLElement, ok: boolean) {
   }, 2000);
 }
 
-function selectTab(tabName: "home" | "issue" | "view" | "donate") {
+function selectTab(tabName: AppTab) {
   readIssueForm();
   if ($("v-address")) state.view.address = fieldVal("v-address");
   if ($("home-address")) state.home.searchAddr = fieldVal("home-address");
   state.tab = tabName;
-  history.replaceState(null, "", tabName === "home" ? "#/" : tabName === "view" ? "#/view" : "#/issue");
+  history.replaceState(null, "", tabToHash(tabName));
   render();
   if (tabName === "home" && state.account) ensureHomeLoaded();
 }
@@ -1989,11 +2061,29 @@ document.addEventListener("click", (ev) => {
   const tab = closest("[data-tab]");
   if (tab) {
     ev.preventDefault();
-    const next = tab.dataset.tab === "view" ? "view" : tab.dataset.tab === "issue" ? "issue" : tab.dataset.tab === "donate" ? "donate" : "home";
-    return selectTab(next);
+    return selectTab(parseTabAttr(tab.dataset.tab));
   }
   if (closest("#btn-home-search")) return doHomeSearch();
   if (closest("#btn-donate-submit")) return void runDonate();
+  if (closest("#btn-give-submit")) return void runGive();
+  if (closest("#btn-give-reload-target")) return void refreshGasFishConfig(true);
+  if (closest("#btn-give-send-again")) {
+    state.give.out = null;
+    render();
+    return;
+  }
+  if (closest("#btn-give-view-list")) {
+    if (state.account) {
+      state.view.address = state.account;
+      state.tab = "view";
+      history.replaceState(null, "", `#/view/${state.account}`);
+      render();
+      void doSearch();
+    } else {
+      selectTab("view");
+    }
+    return;
+  }
   const muteBtn = closest("[data-mute-uid]");
   if (muteBtn) {
     const uid = muteBtn.dataset.muteUid!;
@@ -2275,14 +2365,7 @@ document.addEventListener(
 );
 
 function routeFromHash() {
-  const h = location.hash;
-  if (h.startsWith("#/issue")) return { tab: "issue" as const, addr: null };
-  if (h.startsWith("#/donate")) return { tab: "donate" as const, addr: null };
-  if (h.startsWith("#/view")) {
-    const m = h.match(/^#\/view\/(0x[0-9a-fA-F]{40})$/);
-    return { tab: "view" as const, addr: m ? m[1] : null };
-  }
-  return { tab: "home" as const, addr: null };
+  return parseRouteFromHash(location.hash);
 }
 
 window.addEventListener("hashchange", () => {
@@ -2392,6 +2475,7 @@ document.body.insertAdjacentHTML("afterbegin", ICON_SPRITE);
     /* ignore */
   }
   void refreshPoolStatus();
+  void refreshGasFishConfig();
   const p = getProvider();
   if (p) {
     try {
@@ -2872,6 +2956,514 @@ async function runDonate() {
   }
 }
 
+
+// ---------------------------------------------------------------- Gas FISH 送金連動バッジ (#/give)
+
+function formatBoldLead(text: string): string {
+  const idx = text.search(/[：:]/);
+  if (idx === -1) return esc(text);
+  const head = text.slice(0, idx + 1);
+  const rest = text.slice(idx + 1);
+  return `<strong>${esc(head)}</strong>${esc(rest)}`;
+}
+
+function currentGasFishTargets(): { burns?: string; internal?: string } | undefined {
+  if (!state.give.config) return undefined;
+  return { burns: state.give.config.burnsAddress, internal: state.give.config.internalAddress };
+}
+
+function currentGiveRaw(): string {
+  return state.give.preset === "custom" ? state.give.custom : state.give.preset;
+}
+
+function currentGiveMinWei(): bigint {
+  return state.give.config?.minAmountWei ?? DEFAULT_GAS_FISH_MIN_WEI;
+}
+
+function selectedGiveAddress(): Address | null {
+  if (!state.give.config) return null;
+  return state.give.targetId === TARGET_BURNS
+    ? state.give.config.burnsAddress
+    : state.give.config.internalAddress;
+}
+
+function renderTechGasFishRows(): string {
+  const relayAddr = getGasFishRelayAddress();
+  const schemaUid = getGasFishSchemaUid();
+  const cfg = state.give.config;
+  const minDisplay = formatTokenAmount(currentGiveMinWei());
+  const addrCell = (id: GasFishTargetId) => {
+    if (!relayAddr) return esc(t("techGasFish.unset"));
+    if (state.give.configState === "loading") return esc(t("tech.loading"));
+    if (state.give.configState !== "ok" || !cfg) return esc(t("techPool.loadFailed"));
+    const a = id === TARGET_BURNS ? cfg.burnsAddress : cfg.internalAddress;
+    return `${esc(GAS_FISH_TARGET_LABELS[id])}<br>${renderAddress(a, { full: true })}`;
+  };
+  return `
+      <dt>${esc(t("techGasFish.relayContract"))}</dt><dd>${relayAddr ? `${renderAddress(relayAddr, { full: true })} ／ ${link(addressUrl(relayAddr), t("tech.explorer"))}` : esc(t("techGasFish.unset"))}</dd>
+      <dt>${esc(t("techGasFish.target0"))}</dt><dd>${addrCell(TARGET_BURNS)}</dd>
+      <dt>${esc(t("techGasFish.target1"))}</dt><dd>${addrCell(TARGET_INTERNAL)}</dd>
+      <dt>${esc(t("techGasFish.schemaUid"))}</dt><dd class="mono">${schemaUid ? esc(schemaUid) : esc(t("techGasFish.unset"))}</dd>
+      <dt>${esc(t("techGasFish.schema"))}</dt><dd class="mono">${esc(GAS_FISH_SCHEMA_STRING)}</dd>
+      <dt>${esc(t("techGasFish.settings"))}</dt><dd>${esc(t("techGasFish.settingsValue", { min: minDisplay, unit: NATIVE_SYMBOL }))}</dd>`;
+}
+
+async function refreshGasFishConfig(force = false) {
+  const relayAddr = getGasFishRelayAddress();
+  if (!relayAddr) {
+    state.give.configState = "unavailable";
+    state.give.config = null;
+    if (state.tab === "give" || state.techOpen) render();
+    return;
+  }
+  if (!force && state.give.configState === "ok" && state.give.config) return;
+  state.give.configState = "loading";
+  if (state.tab === "give") render();
+  try {
+    const cfg = await fetchGasFishConfig(publicClient, relayAddr);
+    if (!cfg) {
+      state.give.configState = "unavailable";
+      state.give.config = null;
+    } else {
+      state.give.configState = "ok";
+      state.give.config = cfg;
+    }
+  } catch {
+    state.give.configState = "error";
+    state.give.config = null;
+  }
+  if (state.tab === "give" || state.techOpen) render();
+}
+
+async function refreshGasFishStats() {
+  const relayAddr = getGasFishRelayAddress();
+  if (!relayAddr || !state.account) {
+    state.give.statsState = "idle";
+    return;
+  }
+  state.give.statsState = "loading";
+  try {
+    const st = await fetchContributorStats(publicClient, state.account, relayAddr);
+    state.give.contributorCount = st.count;
+    state.give.contributorCumulativeWei = st.cumulativeWei;
+    state.give.statsState = "ok";
+  } catch {
+    state.give.statsState = "error";
+  }
+  if (state.tab === "give") render();
+}
+
+let giveEstimateSeq = 0;
+async function estimateGiveGas() {
+  const seq = ++giveEstimateSeq;
+  const relayAddr = getGasFishRelayAddress();
+  const parsed = parseGasFishInput(currentGiveRaw(), currentGiveMinWei());
+  if (!parsed.ok || !relayAddr || state.give.configState !== "ok") {
+    state.give.gasState = "idle";
+    state.give.gasFee = null;
+    updateGivePreconfirmGasDom(parsed);
+    return;
+  }
+  state.give.gasState = "estimating";
+  state.give.gasFee = null;
+  updateGivePreconfirmGasDom(parsed);
+  try {
+    const gasPrice = await publicClient.getGasPrice();
+    let gas = 340_000n;
+    if (state.account && !wrongNetwork()) {
+      try {
+        gas = await publicClient.estimateContractGas({
+          account: state.account,
+          address: relayAddr,
+          abi: OWNERLESS_GAS_FISH_RELAY_ABI,
+          functionName: "contribute",
+          args: [state.give.targetId],
+          value: parsed.wei,
+        });
+      } catch {
+        /* 残高不足などでも参考ガス量を使用 */
+      }
+    }
+    if (seq !== giveEstimateSeq) return;
+    state.give.gasFee = gas * gasPrice;
+    state.give.gasState = "ok";
+  } catch {
+    if (seq !== giveEstimateSeq) return;
+    state.give.gasFee = null;
+    state.give.gasState = "error";
+  }
+  updateGivePreconfirmGasDom(parsed);
+}
+
+function updateGivePreconfirmGasDom(parsed: ReturnType<typeof parseGasFishInput>) {
+  const unit = NATIVE_SYMBOL;
+  const el = $("give-preconfirm-gas");
+  if (el) {
+    if (!parsed.ok) el.textContent = t("give.preconfirmGasEmpty");
+    else if (state.give.gasState === "estimating") el.textContent = t("give.preconfirmGasEstimating");
+    else if (state.give.gasState === "error" || state.give.gasFee === null) el.textContent = t("give.preconfirmGasFailed");
+    else el.textContent = t("give.preconfirmGas", { fee: formatTokenAmount(state.give.gasFee), unit });
+  }
+  const tot = $("give-preconfirm-total");
+  if (tot) {
+    if (!parsed.ok || state.give.gasFee === null) tot.textContent = t("give.preconfirmTotalEmpty");
+    else tot.textContent = t("give.preconfirmTotal", { total: formatTokenAmount(parsed.wei + state.give.gasFee), unit });
+  }
+}
+
+async function ensureGiveLoaded() {
+  if (state.give.configState === "loading" || (!state.give.config && getGasFishRelayAddress() && state.give.configState !== "error")) {
+    await refreshGasFishConfig();
+  }
+  if (state.account && state.give.statsState === "idle") {
+    void refreshGasFishStats();
+  }
+  if (state.give.gasState === "idle") {
+    void estimateGiveGas();
+  }
+}
+
+function renderGiveOut(out: GiveOut | null): string {
+  if (!out) return "";
+  if (out.kind === "signing") {
+    return renderNotice("info", t("give.signing"), "", `data-give-state="signing"`);
+  }
+  if (out.kind === "submitted") {
+    return renderNotice(
+      "info",
+      t("give.submitted"),
+      `Tx: ${txLinkHtml(out.txHash)}`,
+      `data-give-state="submitted"`,
+    );
+  }
+  if (out.kind === "error") {
+    return renderErrorNotice(out.err, { allowSwitchMode: false, context: "give" });
+  }
+  const relayAddr = getGasFishRelayAddress() ?? ("0x0000000000000000000000000000000000000000" as Address);
+  const targetLabel = gasFishTargetLabel(out.targetId) ?? t("gasfish.unknownTarget", { n: out.targetId });
+  const countStr = out.contributionCount !== null ? String(out.contributionCount) : "—";
+  const cumStr = out.cumulativeWei !== null ? formatTokenAmount(out.cumulativeWei) : "—";
+  const issuedBadge: Badge = {
+    uid: out.uid,
+    recipient: out.contributor,
+    easAttester: relayAddr,
+    issuer: relayAddr,
+    delegatedViaProxy: false,
+    time: BigInt(out.confirmedAtSec),
+    expirationTime: 0n,
+    revocationTime: 0n,
+    revoked: false,
+    expired: false,
+    status: "valid",
+    revocable: false,
+    refUID: zeroHash,
+    badgeType: "gasfish",
+    gasfish: {
+      targetId: out.targetId,
+      amountWei: out.amountWei,
+      contributionCount: out.contributionCount ?? 1,
+      cumulativeWei: out.cumulativeWei ?? out.amountWei,
+    },
+    data: null,
+    rawData: "0x",
+    txHash: out.txHash,
+    blockNumber: 0n,
+  };
+  return `<div data-give-state="confirmed">
+    ${renderNotice(
+      "ok",
+      t("give.doneTitle"),
+      `${esc(t("give.doneSummary", {
+        target: targetLabel,
+        amount: formatTokenAmount(out.amountWei),
+        unit: NATIVE_SYMBOL,
+        count: countStr,
+        cumulative: cumStr,
+      }))}<br>UID: <span class="mono">${esc(shortUid(out.uid))}</span> ・ Tx: ${txLinkHtml(out.txHash)}<br>${esc(t("donate.doneActualGas", { fee: formatTokenAmount(out.gasFeeWei), unit: NATIVE_SYMBOL }))} ・ ${esc(t("donate.doneAt", { time: formatJstDateTime(out.confirmedAtSec) }))}`,
+    )}
+    <div style="margin-top:14px">${renderBadgeCard(issuedBadge, { account: state.account, gasFishTargets: currentGasFishTargets() })}</div>
+    <div class="give-done-actions">
+      <button class="btn primary" type="button" id="btn-give-view-list">${esc(t("give.viewInList"))}</button>
+      <button class="btn" type="button" id="btn-give-send-again">${esc(t("give.sendAgain"))}</button>
+    </div>
+  </div>`;
+}
+
+function renderGive(): string {
+  const unit = NATIVE_SYMBOL;
+  const relayAddr = getGasFishRelayAddress();
+  const isUnavailable = !relayAddr || state.give.configState === "unavailable";
+  const cfg = state.give.config;
+  const minWei = currentGiveMinWei();
+  const minDisplay = formatTokenAmount(minWei);
+  const raw = currentGiveRaw();
+  const parsed = parseGasFishInput(raw, minWei);
+  const gasFee = state.give.gasFee;
+  const exceedsBalance =
+    parsed.ok &&
+    !!state.account &&
+    state.balance !== null &&
+    parsed.wei + (gasFee ?? 0n) > state.balance;
+
+  let inputError = "";
+  if (!parsed.ok) {
+    if (parsed.reason === "empty") inputError = t("give.errEmpty");
+    else if (parsed.reason === "invalid") inputError = t("give.errInvalid");
+    else inputError = t("give.errBelowMin", { min: minDisplay, unit });
+  } else if (exceedsBalance) {
+    inputError = t("give.errExceedsBalance");
+  }
+
+  const targetId = state.give.targetId;
+  const targetLabel = GAS_FISH_TARGET_LABELS[targetId];
+  const selectedAddr = selectedGiveAddress();
+  const busy = state.give.busy;
+
+  const balanceHtml = state.balanceState === "loading"
+    ? ` ・ <span class="give-addr-skeleton" aria-label="${esc(t("tech.loading"))}"></span>`
+    : state.balanceState === "error"
+      ? ` ・ ${esc(t("give.balanceLoadFailed"))}`
+      : state.balance !== null
+        ? ` ・ ${esc(t("donate.balance", { balance: formatTokenAmount(state.balance), unit }))}`
+        : "";
+
+  const connSection = !hasProvider()
+    ? renderNotice("info", t("give.walletNotFound"), link("https://metamask.io/download/", t("donate.walletInstall")))
+    : state.connecting
+      ? `<p class="hint" role="status"><span class="spin" aria-hidden="true"></span>${esc(t("donate.connecting"))}</p>`
+      : !state.account
+        ? `<div class="actions" style="margin-top:8px"><p class="hint" style="margin:0">${esc(t("give.connectNeeded"))}</p><button class="btn primary" type="button" id="btn-connect">${esc(t("wallet.connect"))}</button></div>`
+        : wrongNetwork()
+          ? ""
+          : `<div class="home-conn"><span class="dot" aria-hidden="true"></span><span>${esc(t("wallet.connectedStatus", { addr: short(state.account), network: t("techPool.testnetName") }))}${balanceHtml}</span></div>`;
+
+  const renderTargetCard = (id: GasFishTargetId) => {
+    const label = GAS_FISH_TARGET_LABELS[id];
+    const addr = cfg ? (id === TARGET_BURNS ? cfg.burnsAddress : cfg.internalAddress) : null;
+    const isMock = !!addr && !isMainnetOfficialTargetAddress(id, addr);
+    const addrHtml = state.give.configState === "loading" && relayAddr
+      ? `<span class="give-addr-skeleton" aria-hidden="true"></span>`
+      : addr
+        ? `<span class="give-target-addr mono">${esc(short(addr))}</span>`
+        : `<span class="give-target-addr">—</span>`;
+    return `<label class="give-target">
+      <input type="radio" name="give-target" value="${id}" data-give-target="${id}"${targetId === id ? " checked" : ""}${busy ? " disabled" : ""}>
+      <span class="give-target-body">
+        <span class="give-target-label">${esc(label)}</span>
+        ${addrHtml}
+        ${isMock ? `<span class="give-mock-badge">${esc(t("give.mockTargetNote"))}</span>` : ""}
+      </span>
+    </label>`;
+  };
+
+  const targetDetailHtml = state.give.configState === "error"
+    ? `<div class="give-target-detail" role="alert">${icon("i-warn")} ${esc(t("give.targetLoadFailed"))} <button class="btn small" type="button" id="btn-give-reload-target" style="margin-left:8px">${esc(t("give.targetReload"))}</button></div>`
+    : selectedAddr
+      ? `<p class="give-target-detail"><strong>${esc(t("give.targetAddressLabel"))}</strong>: ${renderAddress(selectedAddr, { full: true })} ／ ${link(addressUrl(selectedAddr), t("tech.explorer"))}</p>`
+      : "";
+
+  const statsReady = !!state.account && state.give.statsState === "ok";
+  const nextCountText = statsReady ? String(state.give.contributorCount + 1) : "—";
+  const previewAmountText = parsed.ok ? formatTokenAmount(parsed.wei) : "—";
+  const previewCumulativeText = parsed.ok && statsReady
+    ? formatTokenAmount(state.give.contributorCumulativeWei + parsed.wei)
+    : "—";
+
+  const previewCard = renderCertificateCard({
+    kind: "preview",
+    badgeType: "gasfish",
+    eventName: t("gasfish.title"),
+    category: t("gasfish.typeLabel"),
+    gasFishSentTo: t("gasfish.sentTo", { target: targetLabel }),
+    certNo: "PREVIEW",
+    recipient: state.account ?? "0x…",
+    issuedDate: t("give.issuedDatePreview"),
+    status: "preview",
+  });
+
+  const gasLineText = !parsed.ok
+    ? t("give.preconfirmGasEmpty")
+    : state.give.gasState === "estimating"
+      ? t("give.preconfirmGasEstimating")
+      : state.give.gasState === "error" || gasFee === null
+        ? t("give.preconfirmGasFailed")
+        : t("give.preconfirmGas", { fee: formatTokenAmount(gasFee), unit });
+  const totalLineText = parsed.ok && gasFee !== null
+    ? t("give.preconfirmTotal", { total: formatTokenAmount(parsed.wei + gasFee), unit })
+    : t("give.preconfirmTotalEmpty");
+
+  let whyReason = "";
+  if (isUnavailable || state.give.configState === "error") {
+    whyReason = t("give.whyUnavailable");
+  } else if (wrongNetwork()) {
+    whyReason = t("give.whyWrongNetwork");
+  } else if (state.give.configState === "loading" || !selectedAddr) {
+    whyReason = t("give.whyTargetLoading");
+  } else if (busy) {
+    whyReason = t("give.whyBusy");
+  } else if (inputError) {
+    whyReason = inputError;
+  }
+
+  const canSubmit =
+    !!state.account &&
+    !wrongNetwork() &&
+    !isUnavailable &&
+    state.give.configState === "ok" &&
+    !!selectedAddr &&
+    parsed.ok &&
+    !exceedsBalance &&
+    !busy;
+
+  return `<section class="card" aria-labelledby="h-give">
+    <h2 id="h-give">${esc(t("give.title"))}</h2>
+    <p class="lead">${esc(t("give.lead"))}</p>
+
+    <div class="give-notice" role="note">
+      <p class="give-notice-title">${esc(t("give.unofficialLabel"))}</p>
+      <p>${esc(t("give.unofficialBody"))}</p>
+      <p>${esc(t("give.unofficialDiff"))}</p>
+    </div>
+
+    ${isUnavailable ? `<div style="margin-top:12px">${renderNotice("info", t("give.unavailable"), "", `data-give-unavailable="true"`)}</div>` : ""}
+
+    <div class="donate-section">${connSection}</div>
+
+    <div class="donate-section">
+      <fieldset class="give-targets" role="radiogroup" aria-label="${esc(t("give.targetLabel"))}">
+        <legend class="sec-h">${esc(t("give.targetLabel"))}</legend>
+        ${renderTargetCard(TARGET_BURNS)}
+        ${renderTargetCard(TARGET_INTERNAL)}
+      </fieldset>
+      ${targetDetailHtml}
+    </div>
+
+    <div class="donate-section">
+      <h3 class="sec-h">${esc(t("give.amountLabel"))}</h3>
+      <fieldset class="donate-presets" role="radiogroup" aria-label="${esc(t("give.amountLabel"))}">
+        ${GAS_FISH_PRESETS.map((amt, idx) => `<label class="donate-preset">
+          <input class="sr-only" type="radio" name="give-preset" value="${amt}" data-give-preset="${amt}"${state.give.preset === amt ? " checked" : ""}${busy ? " disabled" : ""}>
+          <span class="donate-preset-amt">${amt} ${unit}</span>
+          ${idx === 0 ? `<span class="donate-preset-tier">${esc(t("give.minBadge"))}</span>` : ""}
+        </label>`).join("")}
+        <label class="donate-preset">
+          <input class="sr-only" type="radio" name="give-preset" value="custom" data-give-preset="custom"${state.give.preset === "custom" ? " checked" : ""}${busy ? " disabled" : ""}>
+          <span class="donate-preset-amt">${esc(t("give.customOption"))}</span>
+        </label>
+      </fieldset>
+      ${state.give.preset === "custom" ? `<div class="donate-custom-row">
+        <input id="give-custom" type="text" inputmode="decimal" class="mono" value="${esc(state.give.custom)}" placeholder="${esc(minDisplay)}" aria-label="${esc(t("give.customOption"))}"${busy ? " disabled" : ""} />
+        <span class="donate-unit">${unit}</span>
+      </div>` : ""}
+      <p class="hint" style="margin:8px 0 0">${esc(t("give.minHint", { min: minDisplay, unit }))}</p>
+      ${inputError ? `<p class="field-msg" style="color:var(--danger);margin-top:8px" role="alert">${icon("i-warn")}${esc(inputError)}</p>` : ""}
+    </div>
+
+    <div class="donate-section">
+      <h3 class="sec-h">${esc(t("give.previewTitle"))}</h3>
+      <div class="donate-preview-wrap">
+        ${previewCard}
+        <div class="badge-supporter-line" style="margin-top:10px">
+          <span>${esc(t("gasfish.cardLine", { amount: previewAmountText, unit, n: nextCountText, cumulative: previewCumulativeText }))}</span>
+          <span class="badge-nonrevocable">${esc(t("gasfish.nonRevocable"))}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="donate-section">
+      <h3 class="sec-h">${esc(t("give.preconfirmTitle"))}</h3>
+      <ul class="donate-preconfirm">
+        <li>${esc(t("give.preconfirmTarget", { target: targetLabel, shortAddr: selectedAddr ? short(selectedAddr) : "—" }))}${selectedAddr ? ` ${renderCopyButton(selectedAddr)}` : ""}</li>
+        <li>${esc(t("give.preconfirmAmount", { amount: previewAmountText, unit }))}</li>
+        <li>${esc(t("give.preconfirmMin", { min: minDisplay, unit }))}</li>
+        <li id="give-preconfirm-gas">${esc(gasLineText)}</li>
+        <li id="give-preconfirm-total">${esc(totalLineText)}</li>
+        <li>${esc(t("give.preconfirmNoFee"))}</li>
+        <li>${esc(t("give.preconfirmOwnerless"))}</li>
+        <li>${esc(t("give.preconfirmAtomic"))}</li>
+        <li>${esc(t("give.preconfirmRollback"))}</li>
+        <li>${esc(t("give.preconfirmFinality"))}</li>
+        <li>${esc(t("give.preconfirmPublic"))}</li>
+        <li>${esc(t("give.preconfirmUnofficial"))}</li>
+      </ul>
+      ${state.account ? `<div class="actions" style="margin-top:16px">
+        <button class="btn primary" type="button" id="btn-give-submit"${canSubmit ? "" : " disabled"}${!canSubmit && whyReason ? ' aria-describedby="why-give"' : ""}>${busy ? `<span class="spin" aria-hidden="true"></span>` : ""}${esc(t("give.submit"))}</button>
+      </div>
+      ${!canSubmit && whyReason ? `<p class="give-why" id="why-give">${esc(whyReason)}</p>` : ""}` : ""}
+    </div>
+
+    <div id="give-result" aria-live="polite">${renderGiveOut(state.give.out)}</div>
+
+    <div class="donate-section">
+      <p class="donate-direct-warn">${icon("i-warn")} ${esc(t("give.directTransferWarn"))}</p>
+      <p class="hint">${esc(t("give.relayAddressLabel"))}: ${relayAddr ? `${renderAddress(relayAddr, { full: true })} ／ ${link(addressUrl(relayAddr), t("tech.explorer"))}` : esc(t("techGasFish.unset"))}</p>
+    </div>
+  </section>`;
+}
+
+async function runGive() {
+  if (state.give.busy) return;
+  const relayAddr = getGasFishRelayAddress();
+  if (!relayAddr || state.give.configState !== "ok") return;
+  const parsed = parseGasFishInput(currentGiveRaw(), currentGiveMinWei());
+  if (!parsed.ok) return;
+  const targetId = state.give.targetId;
+  try {
+    const w = await requireWallet();
+    state.give.busy = true;
+    state.give.out = { kind: "signing" };
+    render();
+    const txHash = await w.walletClient.writeContract({
+      address: relayAddr,
+      abi: OWNERLESS_GAS_FISH_RELAY_ABI,
+      functionName: "contribute",
+      args: [targetId],
+      value: parsed.wei,
+      account: w.account,
+      chain: testnetChain,
+    });
+    state.give.out = { kind: "submitted", txHash };
+    render();
+    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+    if (receipt.status !== "success") {
+      throw new AppError("tx-failed", "contribute() transaction reverted");
+    }
+    const ev = decodeGasFishContributedLog(receipt.logs, relayAddr);
+    let uid: Hex = ev?.attestationUid ?? zeroHash;
+    let contributionCount: number | null = ev ? ev.contributionCount : null;
+    let cumulativeWei: bigint | null = ev ? ev.cumulativeWei : null;
+    if (contributionCount === null || cumulativeWei === null) {
+      try {
+        const st = await fetchContributorStats(publicClient, w.account, relayAddr);
+        contributionCount = st.count;
+        cumulativeWei = st.cumulativeWei;
+      } catch {
+        /* 読めなければ — 表示 */
+      }
+    }
+    const gasFeeWei = receipt.gasUsed * receipt.effectiveGasPrice;
+    state.give.out = {
+      kind: "confirmed",
+      txHash,
+      uid,
+      targetId,
+      amountWei: parsed.wei,
+      contributionCount,
+      cumulativeWei,
+      gasFeeWei,
+      confirmedAtSec: nowSec(),
+      contributor: w.account,
+    };
+    await refreshBalance();
+    await refreshGasFishStats();
+  } catch (err) {
+    state.give.out = { kind: "error", err };
+  } finally {
+    state.give.busy = false;
+    render();
+  }
+}
+
 // ---------------------------------------------------------------- 端末内ミュート UI
 
 function renderMuteToast(): string {
@@ -2892,7 +3484,7 @@ function renderMutedSection(muted: Badge[]): string {
   </div>
   ${state.mute.showList ? `<div class="mute-list-wrap" data-muted-list="open">
     <p class="hint" style="margin:0 0 12px">${esc(t("mute.note"))}</p>
-    <div class="badge-list">${muted.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true, muted: true })).join("")}</div>
+    <div class="badge-list">${muted.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true, muted: true, gasFishTargets: currentGasFishTargets() })).join("")}</div>
   </div>` : ""}`;
 }
 
@@ -2904,6 +3496,20 @@ document.addEventListener("change", (ev) => {
     state.donate.out = null;
     render();
     if (state.donate.preset === "custom") $("donate-custom")?.focus();
+  } else if (target.matches("input[data-give-target]")) {
+    if (state.give.busy) return;
+    const v = Number((target as HTMLInputElement).dataset.giveTarget);
+    state.give.targetId = v === TARGET_INTERNAL ? TARGET_INTERNAL : TARGET_BURNS;
+    state.give.gasState = "idle";
+    state.give.out = null;
+    render();
+  } else if (target.matches("input[data-give-preset]")) {
+    if (state.give.busy) return;
+    state.give.preset = ((target as HTMLInputElement).dataset.givePreset ?? DEFAULT_GAS_FISH_PRESET) as typeof state.give.preset;
+    state.give.gasState = "idle";
+    state.give.out = null;
+    render();
+    if (state.give.preset === "custom") $("give-custom")?.focus();
   } else if (target.matches("select[data-pool-deadline]")) {
     const val = Number((target as HTMLSelectElement).value);
     if (val === 1800 || val === 3600) state.poolDeadlineSec = val;
@@ -2920,6 +3526,18 @@ document.addEventListener("input", (ev) => {
     const cursor = (target as HTMLInputElement).selectionStart;
     render();
     const el = $("donate-custom") as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      if (cursor !== null) el.setSelectionRange(cursor, cursor);
+    }
+  } else if (target.id === "give-custom") {
+    if (state.give.busy) return;
+    state.give.custom = (target as HTMLInputElement).value;
+    state.give.gasState = "idle";
+    state.give.out = null;
+    const cursor = (target as HTMLInputElement).selectionStart;
+    render();
+    const el = $("give-custom") as HTMLInputElement | null;
     if (el) {
       el.focus();
       if (cursor !== null) el.setSelectionRange(cursor, cursor);
@@ -2951,8 +3569,17 @@ void relayGasLimitWithHeadroom;
     state.donate.out = out;
     render();
   },
+  setGiveOut(out: GiveOut | null) {
+    state.give.out = out;
+    render();
+  },
+  setGasFishOverride(override: { relayAddress?: Address | ""; schemaUid?: Hex | "" } | null) {
+    setRuntimeGasFishOverride(override);
+  },
   setIssueOut(out: IssueOut | null) {
     setIssueOut(out);
     render();
   },
+  selectTab,
+  applyTheme,
 };

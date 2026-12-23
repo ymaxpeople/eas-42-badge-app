@@ -24,6 +24,8 @@ export type AppErrorCode =
   | "pool-balance-insufficient"
   | "reimbursement-failed"
   | "donation-below-min"
+  | "give-below-min"
+  | "invalid-target"
   | "direct-transfer-not-allowed"
   | "unknown";
 
