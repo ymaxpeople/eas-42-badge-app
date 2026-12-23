@@ -1,6 +1,6 @@
 import { AppError } from "./errors";
 import { createWalletClient, custom, type Address, type WalletClient } from "viem";
-import { TESTNET_CHAIN_ID, TESTNET_CHAIN_ID_HEX, testnetChain, walletAddChainParams } from "./chain";
+import { IS_MAINNET, CHAIN_ID, CHAIN_ID_HEX, appChain, walletAddChainParams } from "./chain";
 
 export type EthereumProvider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
@@ -37,18 +37,18 @@ export async function connectWallet(): Promise<{
 export function walletClientFor(provider: EthereumProvider, address: Address): WalletClient {
   return createWalletClient({
     account: address,
-    chain: testnetChain,
+    chain: appChain,
     transport: custom(provider),
   });
 }
 
 export async function ensureChain(provider: EthereumProvider): Promise<void> {
   const chainId = (await provider.request({ method: "eth_chainId" })) as string;
-  if (Number.parseInt(chainId, 16) === TESTNET_CHAIN_ID) return;
+  if (Number.parseInt(chainId, 16) === CHAIN_ID) return;
   try {
     await provider.request({
       method: "wallet_switchEthereumChain",
-      params: [{ chainId: TESTNET_CHAIN_ID_HEX }],
+      params: [{ chainId: CHAIN_ID_HEX }],
     });
   } catch (err: unknown) {
     const code = (err as { code?: number })?.code;
@@ -60,7 +60,7 @@ export async function ensureChain(provider: EthereumProvider): Promise<void> {
       return;
     }
     if (code === 4001) throw new AppError("wallet-rejected", "ウォレットで拒否されました。");
-    throw new AppError("switch-failed", `42 Chain テストネット（chainId ${TESTNET_CHAIN_ID}）への切り替えに失敗しました。ウォレットでチェーンを追加してください。`, { chainId: TESTNET_CHAIN_ID });
+    throw new AppError("switch-failed", `${IS_MAINNET ? "42 Chain メインネット" : "42 Chain テストネット"}（chainId ${CHAIN_ID}）への切り替えに失敗しました。ウォレットでチェーンを追加してください。`, { chainId: CHAIN_ID });
   }
 }
 

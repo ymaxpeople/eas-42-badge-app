@@ -7,17 +7,18 @@ import {
   EIP712_PROXY_ADDRESS,
   EXPLORER_URL,
   NATIVE_SYMBOL,
+  IS_MAINNET,
   OWNERLESS_POOL_ADDRESS,
   SCHEMA_REGISTRY_ADDRESS,
   GAS_FISH_SCHEMA_STRING,
   SUPPORTER_SCHEMA_STRING,
   SUPPORTER_SCHEMA_UID,
-  TESTNET_CHAIN_ID,
+  CHAIN_ID,
   addressUrl,
   getGasFishRelayAddress,
   getGasFishSchemaUid,
   setRuntimeGasFishOverride,
-  testnetChain,
+  appChain,
   txUrl,
 } from "./chain";
 import {
@@ -319,7 +320,7 @@ function hasProvider(): boolean {
   return getProvider() !== null;
 }
 function wrongNetwork(): boolean {
-  return !!state.account && state.walletChainId !== null && state.walletChainId !== TESTNET_CHAIN_ID;
+  return !!state.account && state.walletChainId !== null && state.walletChainId !== CHAIN_ID;
 }
 
 function renderBanners(): string {
@@ -340,7 +341,7 @@ function renderBanners(): string {
       renderNotice(
         "danger",
         t("banner.wrongNetworkTitle", { chainId: state.walletChainId ?? "" }),
-        `${esc(t("techPool.wrongNetworkIds", { current: state.walletChainId ?? "?", expected: TESTNET_CHAIN_ID }))}<br><button class="btn small danger" type="button" data-action="switch-network">${esc(t("banner.switchNetwork"))}</button>`,
+        `${esc(t("techPool.wrongNetworkIds", { current: state.walletChainId ?? "?", expected: CHAIN_ID }))}<br><button class="btn small danger" type="button" data-action="switch-network">${esc(t("banner.switchNetwork"))}</button>`,
         `id="wrongnet"`,
       ),
     );
@@ -360,7 +361,7 @@ function renderTech(): string {
   return `<details class="tech" id="tech" style="margin-top:var(--sp-6)" ${state.techOpen ? "open" : ""}>
     <summary>${esc(t("tech.summary"))}</summary>
     <div class="body"><dl class="kv">
-      <dt>${esc(t("tech.network"))}</dt><dd>${esc(t("tech.networkValue", { chainId: TESTNET_CHAIN_ID }))} ／ ${link(EXPLORER_URL, t("tech.explorer"))}</dd>
+      <dt>${esc(t("tech.network"))}</dt><dd>${esc(t("tech.networkValue", { chainId: CHAIN_ID }))} ／ ${link(EXPLORER_URL, t("tech.explorer"))}</dd>
       <dt>EAS</dt><dd>${renderAddress(EAS_ADDRESS, { full: true })}</dd>
       <dt>EIP712Proxy</dt><dd>${renderAddress(EIP712_PROXY_ADDRESS, { full: true })}</dd>
       <dt>SchemaRegistry</dt><dd>${renderAddress(SCHEMA_REGISTRY_ADDRESS, { full: true })}</dd>
@@ -411,7 +412,7 @@ function render(focusId?: string) {
   const navBtn = (id: AppTab, labelKey: string) =>
     `<button class="nav-item" type="button" id="tab-${id}" data-tab="${id}"${state.tab === id ? ' aria-current="page"' : ""}>${esc(t(labelKey))}</button>`;
   app.innerHTML = `
-    <div class="env-banner">${icon("i-info")}${esc(t("env.banner"))}</div>
+    <div class="env-banner${IS_MAINNET ? " env-banner--mainnet" : ""}">${icon("i-info")}${esc(t("env.banner"))}</div>
     <div class="app">
       <header class="top">
         <div class="brand">
@@ -605,7 +606,7 @@ function renderWallet(): string {
     hasProvider: hasProvider(),
     account: state.account,
     walletChainId: state.walletChainId,
-    expectedChainId: TESTNET_CHAIN_ID,
+    expectedChainId: CHAIN_ID,
     busy: state.connecting,
   });
 }
@@ -1004,7 +1005,7 @@ function renderIssueOut(out: IssueOut | null): string {
           <details class="tech"><summary>${esc(t("result.techTxUidGas"))}</summary><div class="body"><dl class="kv">
             <dt>${esc(t("result.transaction"))}</dt><dd class="mono" data-out="tx">${link(txUrl(out.txHash), out.txHash)}</dd>
             <dt>${esc(t("result.uid"))}</dt><dd class="mono" data-out="uid">${out.uid ?? esc(t("result.uidMissing"))}</dd>
-            <dt>${esc(t("result.gasFee"))}</dt><dd data-out="fee">${out.gasUsed} gas ／ ${formatEther(out.fee)} TEST42</dd>
+            <dt>${esc(t("result.gasFee"))}</dt><dd data-out="fee">${out.gasUsed} gas ／ ${formatEther(out.fee)} ${NATIVE_SYMBOL}</dd>
           </dl></div></details>
         </div>
       </div>`;
@@ -1173,7 +1174,7 @@ async function requireWallet(): Promise<{ account: Address; walletClient: Wallet
   state.walletChainId = await currentChainId(state.provider);
   renderChrome();
   const cid = await publicClient.getChainId();
-  if (cid !== TESTNET_CHAIN_ID) throw new AppError("wrong-network", `RPC の chainId が ${cid} です（想定 ${TESTNET_CHAIN_ID}）。`);
+  if (cid !== CHAIN_ID) throw new AppError("wrong-network", `RPC の chainId が ${cid} です（想定 ${CHAIN_ID}）。`);
   return { account: state.account, walletClient: state.walletClient, provider: state.provider };
 }
 
@@ -1211,7 +1212,7 @@ async function runDirectAttest() {
     const { account, walletClient } = await requireWallet();
     await checkSchemaOnchain();
     await refreshBalance(false);
-    if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（TEST42）が 0 です。");
+    if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。");
     const data = encodeBadgeData(v.f);
     const request = { schema: BADGE_SCHEMA_UID, data: { recipient: v.recipient, expirationTime: v.expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n } } as const;
     const { request: simReq } = await publicClient.simulateContract({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "attest", args: [request] });
@@ -1267,7 +1268,7 @@ async function runSignDelegated() {
     const pd = await readProxyDomain(publicClient);
     state.proxyDomain = pd.domain;
     if (!pd.typeHashMatches) throw new Error("EIP712Proxy の Attest typehash が想定と一致しません。");
-    if (pd.domain.chainId !== TESTNET_CHAIN_ID) throw new AppError("wrong-network", `proxy ドメインの chainId が ${pd.domain.chainId} です。`);
+    if (pd.domain.chainId !== CHAIN_ID) throw new AppError("wrong-network", `proxy ドメインの chainId が ${pd.domain.chainId} です。`);
     const block = await publicClient.getBlock();
     const deadline = block.timestamp + BigInt(state.deadlineDays) * 86_400n;
     const message: ProxyAttestMessage = {
@@ -1449,7 +1450,7 @@ async function runBulkDirect() {
     const { account, walletClient } = await requireWallet();
     await checkSchemaOnchain();
     await refreshBalance(false);
-    if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（TEST42）が 0 です。");
+    if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。");
     const data = encodeBadgeData(v.f);
     const request = {
       schema: BADGE_SCHEMA_UID,
@@ -1511,7 +1512,7 @@ async function runBulkSign(resume = false) {
     const pd = await readProxyDomain(publicClient);
     state.proxyDomain = pd.domain;
     if (!pd.typeHashMatches) throw new Error("EIP712Proxy の Attest typehash が想定と一致しません。");
-    if (pd.domain.chainId !== TESTNET_CHAIN_ID) throw new AppError("wrong-network", `proxy ドメインの chainId が ${pd.domain.chainId} です。`);
+    if (pd.domain.chainId !== CHAIN_ID) throw new AppError("wrong-network", `proxy ドメインの chainId が ${pd.domain.chainId} です。`);
     if (!sess) {
       const block = await publicClient.getBlock();
       sess = {
@@ -1712,7 +1713,7 @@ function renderViewNotice(n: ViewNotice | null): string {
         <details class="tech"><summary>${esc(t("result.techTxUidGas"))}</summary><div class="body"><dl class="kv">
           <dt>${esc(t("result.transaction"))}</dt><dd class="mono" data-out="tx">${link(txUrl(n.txHash), n.txHash)}</dd>
           <dt>${esc(t("result.targetUid"))}</dt><dd class="mono" data-out="uid">${n.uid}</dd>
-          <dt>${esc(t("result.gasFee"))}</dt><dd data-out="fee">${n.gasUsed} gas ／ ${formatEther(n.fee)} TEST42</dd>
+          <dt>${esc(t("result.gasFee"))}</dt><dd data-out="fee">${n.gasUsed} gas ／ ${formatEther(n.fee)} ${NATIVE_SYMBOL}</dd>
         </dl></div></details>`,
     `data-result="revoke-direct"`,
   );
@@ -1954,7 +1955,7 @@ async function runRevoke() {
         throw new AppError("not-issuer", `この UID の発行者（EAS 上の attester）は ${att.attester} です。接続中のウォレット ${account} では取り消せません。`);
       }
       await refreshBalance(false);
-      if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（TEST42）が 0 です。");
+      if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。");
       const { request } = await publicClient.simulateContract({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "revoke", args: [{ schema: BADGE_SCHEMA_UID, data: { uid, value: 0n } }] });
       show(1);
       const hash = await walletClient.writeContract(request);
@@ -2817,7 +2818,7 @@ function renderDonate(): string {
         ? `<div class="actions" style="margin-top:8px"><p class="hint" style="margin:0">${esc(t("donate.connectNeeded"))}</p><button class="btn primary" type="button" id="btn-connect">${esc(t("wallet.connect"))}</button></div>`
         : wrongNetwork()
           ? ""
-          : `<div class="home-conn"><span class="dot" aria-hidden="true"></span><span>${esc(t("wallet.connectedStatus", { addr: short(state.account), network: t("techPool.testnetName") }))}${state.balance !== null ? ` ・ ${esc(t("donate.balance", { balance: formatTokenAmount(state.balance), unit }))}` : ""}</span></div>`;
+          : `<div class="home-conn"><span class="dot" aria-hidden="true"></span><span>${esc(t("wallet.connectedStatus", { addr: short(state.account), network: t(IS_MAINNET ? "techPool.mainnetName" : "techPool.testnetName") }))}${state.balance !== null ? ` ・ ${esc(t("donate.balance", { balance: formatTokenAmount(state.balance), unit }))}` : ""}</span></div>`;
 
   const canSubmit =
     !!state.account && !wrongNetwork() && parsed.ok && !exceedsBalance && !state.donate.busy;
@@ -2897,7 +2898,7 @@ async function runDonate() {
       functionName: "donate",
       value: parsed.wei,
       account: w.account,
-      chain: testnetChain,
+      chain: appChain,
     });
     state.donate.out = { kind: "submitted", txHash };
     render();
@@ -3235,7 +3236,7 @@ function renderGive(): string {
         ? `<div class="actions" style="margin-top:8px"><p class="hint" style="margin:0">${esc(t("give.connectNeeded"))}</p><button class="btn primary" type="button" id="btn-connect">${esc(t("wallet.connect"))}</button></div>`
         : wrongNetwork()
           ? ""
-          : `<div class="home-conn"><span class="dot" aria-hidden="true"></span><span>${esc(t("wallet.connectedStatus", { addr: short(state.account), network: t("techPool.testnetName") }))}${balanceHtml}</span></div>`;
+          : `<div class="home-conn"><span class="dot" aria-hidden="true"></span><span>${esc(t("wallet.connectedStatus", { addr: short(state.account), network: t(IS_MAINNET ? "techPool.mainnetName" : "techPool.testnetName") }))}${balanceHtml}</span></div>`;
 
   const renderTargetCard = (id: GasFishTargetId) => {
     const label = GAS_FISH_TARGET_LABELS[id];
@@ -3420,7 +3421,7 @@ async function runGive() {
       args: [targetId],
       value: parsed.wei,
       account: w.account,
-      chain: testnetChain,
+      chain: appChain,
     });
     state.give.out = { kind: "submitted", txHash };
     render();

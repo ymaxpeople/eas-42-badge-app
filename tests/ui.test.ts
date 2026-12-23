@@ -161,10 +161,10 @@ describe("renderModeSelect", () => {
   it("残高 0 のとき署名側に「おすすめ」属性。直接を選んでいるとヒントを出す", () => {
     const zeroA = renderModeSelect({ name: "mode", value: "A", balance: 0n });
     expect(zeroA).toContain(`data-recommended="true"`);
-    expect(zeroA).toContain("ガス代（TEST42）がありません");
+    expect(zeroA).toContain("ガス代（42）がありません");
     const zeroB = renderModeSelect({ name: "mode", value: "B", balance: 0n });
     expect(zeroB).toContain(`data-recommended="true"`);
-    expect(zeroB).not.toContain("ガス代（TEST42）がありません");
+    expect(zeroB).not.toContain("ガス代（42）がありません");
     const rich = renderModeSelect({ name: "mode", value: "A", balance: 10n ** 18n });
     expect(rich).not.toContain("data-recommended");
     expect(renderModeSelect({ name: "mode", value: "A", balance: null })).not.toContain("data-recommended");
@@ -230,7 +230,7 @@ describe("friendlyError（AppError のコードで分類。文言の正規表現
     expect(friendlyError(new AppError("schema-mismatch", "x")).title).toBe("スキーマの確認に失敗しました");
     expect(friendlyError(new AppError("tx-failed", "x")).title).toBe("トランザクションが失敗しました");
     expect(friendlyError(new AppError("wrong-network", "x"))).toMatchObject({ title: "ネットワークが違います", action: "switch-network" });
-    expect(friendlyError(new AppError("insufficient-funds", "x"))).toMatchObject({ title: "ガス代（TEST42）が足りません", action: "switch-mode" });
+    expect(friendlyError(new AppError("insufficient-funds", "x"))).toMatchObject({ title: "ガス代（42）が足りません", action: "switch-mode" });
     expect(friendlyError(new AppError("wallet-rejected", "x"))).toMatchObject({ title: "ウォレットで拒否されました", action: "retry" });
   });
   it("日本語の文面が似ていても、コードが無ければ分類しない（unknown）", () => {
@@ -299,8 +299,8 @@ describe("まとめて発行の画面部品", () => {
     });
     expect(html).toContain('data-bulk-issued="1"');
     expect(html).toContain(uid);
-    expect(html).toContain("https://testnet-scan.infinitedrive.xyz/tx/0x" + "cd".repeat(32));
-    expect(html).toContain(`https://testnet-scan.infinitedrive.xyz/address/${A1}`);
+    expect(html).toContain("https://scan.infinitedrive.xyz/tx/0x" + "cd".repeat(32));
+    expect(html).toContain(`https://scan.infinitedrive.xyz/address/${A1}`);
     expect(html).toContain("data-bulk-csv");
     expect(html).toContain('data-row-status="missing"');
   });

@@ -19,7 +19,7 @@ import {
   type LocalAccount,
 } from "viem";
 import type { Page } from "puppeteer-core";
-import { EAS_ADDRESS, EIP712_PROXY_ADDRESS, TESTNET_CHAIN_ID, testnetChain } from "../src/chain";
+import { TESTNET_EAS_ADDRESS, TESTNET_EIP712_PROXY_ADDRESS, TESTNET_CHAIN_ID, testnetChain } from "../src/chain";
 import { MAX_FEE_TEST42, isLocalRpc } from "./relayCore";
 
 export type SentTx = { label: string; from: Address; to: Address; hash: Hex; gasUsed: bigint; feeWei: bigint; blockNumber: bigint };
@@ -87,7 +87,7 @@ export async function installWallet(
     if ((await client.getChainId()) !== TESTNET_CHAIN_ID) throw new Error("chainId が想定と異なります");
     if (t.from && t.from.toLowerCase() !== account.address.toLowerCase()) throw new Error("from が接続アカウントと異なります");
     const to = t.to.toLowerCase();
-    if (to !== EAS_ADDRESS.toLowerCase() && to !== EIP712_PROXY_ADDRESS.toLowerCase()) throw new Error(`許可されていない送信先: ${t.to}`);
+    if (to !== TESTNET_EAS_ADDRESS.toLowerCase() && to !== TESTNET_EIP712_PROXY_ADDRESS.toLowerCase()) throw new Error(`許可されていない送信先: ${t.to}`);
     if (t.value && BigInt(t.value) !== 0n) throw new Error("value は 0 のみ許可されています");
     // 1) シミュレーション（revert するなら送らない）
     await client.call({ account: account.address, to: t.to, data: t.data });

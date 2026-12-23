@@ -227,7 +227,7 @@ describe("Gas FISH バッジカード・紋章・技術情報", () => {
     expect(html).toContain('data-badge-type="gasfish"');
     expect(html).toContain("Gas FISH");
     expect(html).toContain("Burns and distributions");
-    expect(html).toContain("送金 0.1 TEST42 ・ 2 回目 ・ 累計 1.1 TEST42");
+    expect(html).toContain("送金 0.1 42 ・ 2 回目 ・ 累計 1.1 42");
     expect(html).toContain("取り消し不可");
     expect(html).toContain("非公式・コミュニティ製");
     expect(html).not.toContain("data-revoke-open");

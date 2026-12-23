@@ -17,14 +17,14 @@ import path from "node:path";
 import { createPublicClient, formatEther, http, type Address, type Hex } from "viem";
 import type { Browser, Page } from "puppeteer-core";
 import { anvilAccount } from "../tests/anvilAccounts";
-import { RPC_URLS, testnetChain } from "../src/chain";
+import { TESTNET_RPC_URLS, testnetChain } from "../src/chain";
 import { loadKeyFromFile } from "./relayCore";
 import { installWallet, type SentTx } from "./walletBridge";
 
 const TARGET = process.env.TARGET === "real" ? "real" : "fork";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const FORK_URL = process.env.FORK_URL ?? "http://127.0.0.1:18548";
-const RPC_URL = TARGET === "real" ? RPC_URLS[0] : FORK_URL;
+const RPC_URL = TARGET === "real" ? TESTNET_RPC_URLS[0] : FORK_URL;
 const OUT = process.env.SHOT_DIR ?? (TARGET === "real" ? "/workspace/eas-42-badge-app-shots/v2" : "/workspace/eas-42-badge-app-shots/v2-fork-rehearsal");
 const PORT = 4180;
 const EXP_SECS = Number(process.env.EXP_SECS ?? (TARGET === "real" ? 300 : 130));

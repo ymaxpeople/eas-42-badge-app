@@ -1,26 +1,53 @@
-# 42 EAS バッジ — 発行・閲覧（テストネット専用・ローカル最小アプリ）
+# 42 EAS バッジ — 発行・閲覧（42 Chain メインネット）
 
-Infinite Drive（42 Chain）**テストネット**（EVM chainId `421018001`）にデプロイ済みの
+Infinite Drive（42 Chain）**メインネット**（EVM chainId `421018`）にデプロイ済みの
 [EAS（Ethereum Attestation Service）](https://github.com/ethereum-attestation-service/eas-contracts)
 で、イベント参加バッジ（アテステーション）を **発行** し、アドレスごとに **閲覧**、発行者が **取り消し**（有効期限つき発行にも対応）する Vite + TypeScript + viem の小さな Web アプリです。
+寄付（サポーターバッジ）と Gas FISH 送金連動バッジにも対応しています。
 
-- **テストネット専用**です。メインネットには接続しません。
+- 既定の接続先は **メインネット（421018、単位 42）** です（Phase C、2026-12-23）。メインネットでの操作には実際の 42 が使われます。
+- テストネット（421018001、単位 TEST42）向けにビルドする場合は `VITE_NETWORK=testnet` を指定します（下記）。
 - ライセンスは [MIT](LICENSE) です。変更の提案・レビューのしかたは [CONTRIBUTING.md](CONTRIBUTING.md) を見てください。
 - Pull Request と `master` への push では、GitHub Actions が `npm ci` → `npm test` → `npm run build` を実行します。
 - 秘密鍵・シークレットはリポジトリに含みません（`.gitignore` 済み）。
 
-## 接続先（出典: テストネットへの EAS デプロイ結果 `addresses.json`、eas-contracts `e6e9702`, Semver 1.4.0）
+## 接続先: 42 Chain メインネット（既定）
+
+2026-12-23（JST）にメインネットへデプロイし、読み取り専用検証（56/56 PASS）とエクスプローラーでのソースコード Verify（Blockscout `is_verified: true`）を確認しました。
+デプロイ手順は [`docs/MAINNET-DEPLOY-RUNBOOK.md`](docs/MAINNET-DEPLOY-RUNBOOK.md) を参照してください。
+
+| 項目 | 値 |
+|---|---|
+| Chain ID | `421018`（ネイティブ `infinite_421018-1`） |
+| RPC | `https://evm.infinitedrive.xyz` |
+| Explorer | https://scan.infinitedrive.xyz（Blockscout） |
+| ネイティブトークン | 42 |
+| SchemaRegistry | [`0xaf81bDB835bbF913C36b663B4fbE1aa9Be0Fc254`](https://scan.infinitedrive.xyz/address/0xaf81bDB835bbF913C36b663B4fbE1aa9Be0Fc254) |
+| EAS | [`0x7db560dF15f8ceDF6D80F5d3a4F4A2A5B8068246`](https://scan.infinitedrive.xyz/address/0x7db560dF15f8ceDF6D80F5d3a4F4A2A5B8068246) |
+| EIP712Proxy | [`0x41e788f079322b94e4906Ea6e554F943D694aBEd`](https://scan.infinitedrive.xyz/address/0x41e788f079322b94e4906Ea6e554F943D694aBEd)（EIP-712 ドメイン: name `EIP712Proxy` / version `1.4.0`） |
+| OwnerlessDonationRelayPool | [`0x9146543cDaEf52160E023d7206551390C99b0054`](https://scan.infinitedrive.xyz/address/0x9146543cDaEf52160E023d7206551390C99b0054) |
+| OwnerlessGasFishRelay | [`0xba1F1eA3Fd2858c1c7A7Bc69CA2910B0F0AEEA35`](https://scan.infinitedrive.xyz/address/0xba1F1eA3Fd2858c1c7A7Bc69CA2910B0F0AEEA35) |
+| イベントバッジスキーマ UID | `0x6fcfbd6e5d89582d2b56649925660fa75009b904b5876782711295ad48947610` |
+| サポーターバッジスキーマ UID | `0x01fbd1808750e06c57e9b6aee087e2c08bc065c716e71e27e4ae1e703ad76b82` |
+| Gas FISH 連動バッジスキーマ UID | `0x06a0f0520666fd69225b403b3f495e258cb8eca7ffdabed68ca14fb695b7ea41` |
+| スキーマ文字列 | `string eventName,string category,string description`（`SchemaRegistry.getSchema` で起動時・発行時に毎回照合） |
+
+<details><summary>テストネット（421018001）の設定（<code>VITE_NETWORK=testnet</code> のとき）</summary>
 
 | 項目 | 値 |
 |---|---|
 | RPC | `https://evm-rpc-testnet.infinitedrive.xyz` |
-| Explorer | https://testnet-scan.infinitedrive.xyz（Blockscout v9） |
+| Explorer | https://testnet-scan.infinitedrive.xyz（Blockscout） |
 | ネイティブトークン | TEST42 |
 | SchemaRegistry | `0xc0Cf33a5514D45aE46729bEdD4edcB3ad97972CC` |
 | EAS | `0xc1e5e6d5d7A9eF0B3534847b701102A6Bd5a5305` |
-| EIP712Proxy | `0x691925696765C41057D7f64e2b165B6109f79D8E`（EIP-712 ドメイン: name `EIP712Proxy` / version `1.4.0`） |
-| バッジスキーマ UID | `0x6fcfbd6e5d89582d2b56649925660fa75009b904b5876782711295ad48947610` |
-| スキーマ文字列 | `string eventName,string category,string description`（`SchemaRegistry.getSchema` で起動時・発行時に毎回照合） |
+| EIP712Proxy | `0x691925696765C41057D7f64e2b165B6109f79D8E` |
+| OwnerlessDonationRelayPool | `0x5629df1A14381CD5205d35989D84154Dc384EdB9` |
+| OwnerlessGasFishRelay | `0x5BA14e42fd479537bf23E73Cf625FecDaae593f1` |
+
+スキーマ UID は 3 種類ともメインネットと同じ値です。
+
+</details>
 
 ## 起動方法
 
@@ -31,14 +58,18 @@ npm install          # 初回のみ
 npm run dev          # 開発サーバー → http://127.0.0.1:5180/
 # もしくは
 npm run build && npm run preview   # → http://127.0.0.1:4180/
+
+# テストネット向けビルド（任意）
+VITE_NETWORK=testnet npm run dev
 ```
 
-ブラウザに MetaMask など EIP-1193 対応ウォレットが必要です（アプリが「テストネットを追加／切替」を自動で要求します）。
-TEST42 は公式ドキュメント外のコミュニティ Faucet（https://testnet-faucet.xenia88.xyz/）などで入手できます。
+ブラウザに MetaMask など EIP-1193 対応ウォレットが必要です（アプリが「42 Chain メインネットを追加／切替」を自動で要求します）。
+
+`npm run build` の出力 `dist/` は静的ファイルで、`vite.config.ts` の `base: "./"` により GitHub Pages のサブパス（`/eas-42-badge-app/`）でもそのまま配信できます。GitHub Pages の有効化・公開はまだ行っていません。
 
 ## 画面（UI は UI デザイン提案書 `ui-proposal.md` の確定仕様に沿っています）
 
-ヘッダー右にウォレット状態（未検出 / 未接続 / 接続中 / ネットワーク違い / 接続済み）、画面上部に青い「テストネット（練習用）」帯、
+ヘッダー右にウォレット状態（未検出 / 未接続 / 接続中 / ネットワーク違い / 接続済み）、画面上部に「メインネット（本番）」の識別帯、
 最下部に折りたたみの「技術情報」（ネットワーク・コントラクト・スキーマ・取得元）があります。
 
 ### 1. バッジを発行する（`#/issue`）
@@ -55,7 +86,7 @@ TEST42 は公式ドキュメント外のコミュニティ Faucet（https://test
   - **署名だけして、運営に送信を依頼** … `eth_signTypedData_v4` で EIP712Proxy 用の `Attest` 型に署名するだけで、トランザクションは送りません。
     完了表示は「**署名しました。まだ発行は完了していません**」。署名データ（JSON）をダウンロード／コピーして運営（リレイヤー）に渡します。
     「運営が送信できる期限」（1/3/7 日、既定 3 日）を過ぎると送信できません。
-  - 接続後に残高を読み、**TEST42 が 0 なら署名モードを自動選択して「おすすめ」を表示**します（自分で選んだ後は上書きしません）。
+  - 接続後に残高を読み、**ガス代（42）が 0 なら署名モードを自動選択して「おすすめ」を表示**します（自分で選んだ後は上書きしません）。
   - 実装メモ: EIP-712 ドメインは proxy からオンチェーンで読み取り（`eip712Domain()`）、`getAttestTypeHash()` がソースの typehash と一致することも確認します。
     EIP712Proxy に nonce はなく、署名の再利用は proxy が署名バイト列を記録して防ぎます（`UsedSignature`）。
   - **注意**: 署名のみで発行すると EAS 上の `attester` は **proxy アドレス**になります。本当の発行者は `proxy.getAttester(uid)` です（閲覧画面はこれを発行者として表示）。
@@ -136,7 +167,7 @@ RELAYER_KEY_FILE=$HOME/keys/relayer.key CONFIRM_REAL_BROADCAST=USER_APPROVED npm
 
 ```bash
 npm test             # 単体テスト 125 件（エンコード / EIP-712 / 署名ベクトル / 有効期限 / 取り消し / UI 部品・エラー分類 / 多言語辞書・言語判定・日時 / まとめて発行の検証・上限・CSV・ペイロード）。ネットワーク不要
-npm run test:live    # 実テストネットへの読み取り専用テスト（送信なし）
+npm run test:live    # 実メインネットへの読み取り専用テスト（送信なし）
 npm run test:fork    # anvil フォーク E2E: 直接・署名のみ発行、有効期限、直接・署名のみ取り消し、各種拒否ケース、リレイヤーのガード（実チェーンには送らない）
 npm run test:fork-bulk  # まとめて発行の anvil フォーク E2E（ブロックガス上限 10M。署名 N 個 → リレイヤー、異常系、上限の実測、直接 multiAttest）
 npm run build        # 型チェック + ビルド
@@ -167,7 +198,7 @@ npx tsx scripts/shot-states.ts
 ## 構成
 
 ```
-src/chain.ts       テストネット設定・アドレス・スキーマ
+src/chain.ts       ネットワーク設定（既定メインネット、VITE_NETWORK=testnet でテストネット）・アドレス・スキーマ
 src/schema.ts      スキーマ文字列の解析/検証、abi.encode(string,string,string)
 src/eip712.ts      EIP712Proxy の Attest / Revoke 型付きデータ、署名分解、ペイロード JSON（発行・まとめて発行・取り消し）
 src/bulk.ts        まとめて発行: 貼り付け/CSV のパース・検証、ガス上限モデル、結果 CSV、Attested ログからの UID 抽出
@@ -183,7 +214,7 @@ src/style.css      スタイル（CSS 変数のトークン。設計書の ui.cs
 scripts/relay.ts   リレイヤー CLI（relayCore.ts に検証・送信ロジック。まとめて発行にも対応）
 scripts/e2e-bulk-ui.ts / measure-batch-gas.ts   まとめて発行の UI E2E・ガス実測（フォーク専用）
 scripts/e2e-ui.ts / walletBridge.ts / shot-states.ts / shot-i18n.ts   UI E2E・モックウォレット橋渡し・状態別／多言語スクリーンショット
-tests/             単体 / 実テストネット読み取り / anvil フォーク E2E
+tests/             単体 / 実メインネット読み取り / anvil フォーク E2E（テストネットのフォーク）
 tests/fixtures/    単体テストが照合に使うソース・型付きデータ（開発環境のローカルパスに依存しないように同梱）
 ```
 
@@ -201,4 +232,5 @@ tests/fixtures/    単体テストが照合に使うソース・型付きデー�
 - 肩代わり発行の `attester` は EAS 上では proxy になるため、EAS 公式 UI（easscan）など proxy を知らないツールでは発行者が proxy に見えます。
 - Blockscout の検証は現在 *partially verified*（メタデータ照合が完全一致でない）状態です。アプリの動作には影響しません。
 - アプリ内の Blockscout API は CORS が許可されています。将来制限された場合は RPC に自動フォールバックします（速度は落ちます）。
-- `chain.ts` の `walletAddChainParams.chainName`（ウォレットに登録するネットワーク名）は、既存ウォレットの登録との整合のため「Infinite Drive テストネット」のままです（画面の文言は「42 Chain テストネット」）。
+- Phase C で `chain.ts` の `walletAddChainParams.chainName`（ウォレットに登録するネットワーク名）は「42 Chain Mainnet」にしました。
+- メインネットでのエクスプローラー Verify は 5 コントラクトとも `is_verified: true` ですが、Blockscout 上の表示は *partially verified*（`bytecode_hash = none` のためメタデータ照合が完全一致にならない）です。デプロイ済みバイトコードは immutable 部分を除きローカルビルドと一致します。

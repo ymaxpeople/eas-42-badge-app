@@ -142,10 +142,10 @@ describe("Phase A: Supporter certificate card & pending relay card", () => {
     };
 
     const expected: Record<Lang, string[]> = {
-      ja: ["サポーター", "サポーターバッジ", "ティア 2", "取り消し不可", "TEST42", "コントラクト自動発行"],
-      en: ["Supporter", "Supporter Badge", "Tier 2", "Cannot be revoked", "TEST42"],
-      es: ["Colaborador", "Insignia de colaborador", "Nivel 2", "No se puede revocar", "TEST42"],
-      "zh-CN": ["支持者", "支持者徽章", "等级 2", "无法撤销", "TEST42"],
+      ja: ["サポーター", "サポーターバッジ", "ティア 2", "取り消し不可", "42", "コントラクト自動発行"],
+      en: ["Supporter", "Supporter Badge", "Tier 2", "Cannot be revoked", "42"],
+      es: ["Colaborador", "Insignia de colaborador", "Nivel 2", "No se puede revocar", "42"],
+      "zh-CN": ["支持者", "支持者徽章", "等级 2", "无法撤销", "42"],
     };
 
     for (const lang of ["ja", "en", "es", "zh-CN"] as Lang[]) {

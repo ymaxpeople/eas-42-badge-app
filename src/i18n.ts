@@ -9,6 +9,7 @@ import { ja, type Messages } from "./locales/ja";
 import { en } from "./locales/en";
 import { es } from "./locales/es";
 import { zhCN } from "./locales/zh-CN";
+import { IS_MAINNET, type NetworkName } from "./chain";
 
 export const LANGS = ["ja", "en", "es", "zh-CN"] as const;
 export type Lang = (typeof LANGS)[number];
@@ -74,9 +75,8 @@ export function applyDocumentLang(): void {
   if (typeof document === "undefined") return; // テスト（Node）用
   document.documentElement.lang = current;
   if (current === "zh-CN") ensureZhFonts();
-  const m = getMessages();
-  document.title = m.meta.title;
-  document.querySelector('meta[name="description"]')?.setAttribute("content", m.meta.description);
+  document.title = t("meta.title");
+  document.querySelector('meta[name="description"]')?.setAttribute("content", t("meta.description"));
 }
 
 /** 言語を切り替える。persist=true はスイッチャー操作時のみ（起動時の自動判定では保存しない）。 */
@@ -124,10 +124,73 @@ function interpolate(tmpl: string, vars?: Record<string, string | number>): stri
   });
 }
 
+// ---- Phase C: メインネット表示への言い換え ----
+//
+// 辞書（4 言語）はテストネット時代の文言をそのまま持ち、接続先がメインネットのときだけ
+// 「テストネット」「TEST42」などをメインネット向けに言い換える。テストネット用ビルド
+// （VITE_NETWORK=testnet）では辞書の文言をそのまま使う。
+
+const MAINNET_BANNER: Record<Lang, string> = {
+  ja: ja.techPool.mainnetBanner,
+  en: en.techPool.mainnetBanner,
+  es: es.techPool.mainnetBanner,
+  "zh-CN": zhCN.techPool.mainnetBanner,
+};
+
+const MAINNET_FOOTER: Record<Lang, string> = {
+  ja: "42 Chain メインネット（chainId 421018）",
+  en: "42 Chain Mainnet (chainId 421018)",
+  es: "Red principal de 42 Chain (chainId 421018)",
+  "zh-CN": "42 Chain 主网（chainId 421018）",
+};
+
+const MAINNET_MOCK_NOTE: Record<Lang, string> = {
+  ja: "公式アドレスではない模擬アドレス",
+  en: "Mock address (not an official address)",
+  es: "Dirección simulada (no oficial)",
+  "zh-CN": "模拟地址（非官方地址）",
+};
+
+type Rewrite = [RegExp, string];
+const MAINNET_REWRITES: Record<Lang, Rewrite[]> = {
+  ja: [
+    [/テストネット/g, "メインネット"],
+    [/TEST42/g, "42"],
+  ],
+  en: [
+    [/Testnet/g, "Mainnet"],
+    [/testnet/g, "mainnet"],
+    [/TEST42/g, "42"],
+  ],
+  es: [
+    [/Red de pruebas/g, "Red principal"],
+    [/red de pruebas/g, "red principal"],
+    [/TEST42/g, "42"],
+  ],
+  "zh-CN": [
+    [/测试网/g, "主网"],
+    [/TEST42/g, "42"],
+  ],
+};
+
+/** 辞書の文字列を、指定ネットワーク向けの表示に変換する。 */
+export function localizeForNetwork(key: string, value: string, lang: Lang, network: NetworkName): string {
+  if (network !== "mainnet") return value;
+  if (key === "env.banner") return MAINNET_BANNER[lang];
+  if (key === "footer.localOnly") return MAINNET_FOOTER[lang];
+  if (key === "give.mockTargetNote") return MAINNET_MOCK_NOTE[lang];
+  let out = value;
+  for (const [re, rep] of MAINNET_REWRITES[lang]) out = out.replace(re, rep);
+  return out;
+}
+
 /** ドット区切りのキー（例: "view.notFoundTitle"）から現在の言語の文字列を取得する。 */
 export function t(key: string, vars?: Record<string, string | number>): string {
-  const v = lookup(DICTS[current], key) ?? lookup(DICTS[DEFAULT_LANG], key);
-  return typeof v === "string" ? interpolate(v, vars) : key;
+  const own = lookup(DICTS[current], key);
+  const v = own ?? lookup(DICTS[DEFAULT_LANG], key);
+  if (typeof v !== "string") return key;
+  const lang = typeof own === "string" ? current : DEFAULT_LANG;
+  return interpolate(localizeForNetwork(key, v, lang, IS_MAINNET ? "mainnet" : "testnet"), vars);
 }
 
 /** 複数形対応（one / other）。例: tp("view.summary", n, { valid, expired, revoked })。n は自動で {n} に入る。 */

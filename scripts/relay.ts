@@ -16,7 +16,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createPublicClient, http } from "viem";
-import { RPC_URLS, testnetChain } from "../src/chain";
+import { TESTNET_RPC_URLS, testnetChain } from "../src/chain";
 import { parseAnyPayload } from "../src/eip712";
 import { formatFee, isLocalRpc, loadKeyFromFile, MAX_FEE_TEST42, batchRequest, submitAny, submitBatchPayload, verifyAny } from "./relayCore";
 import { proxyAbi } from "../src/abi";
@@ -45,7 +45,7 @@ async function main() {
     console.error("--max-fee は正の数（TEST42）で指定してください。");
     process.exit(1);
   }
-  const rpcUrl = process.env.RPC_URL ?? RPC_URLS[0];
+  const rpcUrl = process.env.RPC_URL ?? TESTNET_RPC_URLS[0];
   const parsed = parseAnyPayload(JSON.parse(readFileSync(file, "utf8")));
   const client = createPublicClient({ chain: testnetChain, transport: http(rpcUrl, { timeout: 120_000 }) });
 

@@ -224,6 +224,19 @@ JSON ファイルでも指定できる（`--file mainnet-deploy.json`、キー�
 - [ ] エクスプローラーでアドレスと tx を確認
 - [ ] アプリのメインネット設定（chainId 421018、単位 42、メインネット用の表示）へ反映（Phase C、push・公開はユーザー確認後）
 
+### Phase C 実施結果（2026-12-23 JST、ローカルブランチ `feat/mainnet-phase-c`、push 前）
+
+- [x] エクスプローラー（https://scan.infinitedrive.xyz）で 5 コントラクトのソースコードを Verify（`forge verify-contract --verifier blockscout`、solc 0.8.29 / paris / optimizer 1,000,000 runs）。5 件とも `is_verified: true`
+  - SchemaRegistry: https://scan.infinitedrive.xyz/address/0xaf81bDB835bbF913C36b663B4fbE1aa9Be0Fc254
+  - EAS: https://scan.infinitedrive.xyz/address/0x7db560dF15f8ceDF6D80F5d3a4F4A2A5B8068246
+  - EIP712Proxy: https://scan.infinitedrive.xyz/address/0x41e788f079322b94e4906Ea6e554F943D694aBEd
+  - OwnerlessDonationRelayPool: https://scan.infinitedrive.xyz/address/0x9146543cDaEf52160E023d7206551390C99b0054
+  - OwnerlessGasFishRelay: https://scan.infinitedrive.xyz/address/0xba1F1eA3Fd2858c1c7A7Bc69CA2910B0F0AEEA35
+  - Blockscout の詳細表示は `is_partially_verified: true`（`bytecode_hash = none` のためメタデータ照合が完全一致にならない）。デプロイ済みバイトコードは immutable 部分を除きローカルビルドと一致。
+- [x] アプリの既定接続先をメインネット（chainId 421018、単位 42、`https://evm.infinitedrive.xyz`、`https://scan.infinitedrive.xyz`）へ変更。`VITE_NETWORK=testnet` でテストネット設定に戻せる
+- [x] 4 言語の表示（識別帯・タイトル・単位・ネットワーク名・フッター）をメインネット向けに変更。メインネットではテストネット Faucet の案内を出さない
+- [ ] push・PR・GitHub Pages 公開（ユーザー確認後）
+
 ---
 
 ## 7. デプロイ後のリレイヤー運用（任意）

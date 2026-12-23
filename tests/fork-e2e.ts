@@ -20,9 +20,9 @@ import { easAbi, proxyAbi } from "../src/abi";
 import { loadBadges } from "../src/badges";
 import {
   BADGE_SCHEMA_UID,
-  EAS_ADDRESS,
-  EIP712_PROXY_ADDRESS,
-  RPC_URLS,
+  TESTNET_EAS_ADDRESS,
+  TESTNET_EIP712_PROXY_ADDRESS,
+  TESTNET_RPC_URLS,
   testnetChain,
 } from "../src/chain";
 import {
@@ -71,7 +71,7 @@ async function waitRpc() {
 
 async function main() {
   process.env.PATH = `${process.env.HOME}/.foundry/bin:${process.env.PATH ?? ""}`;
-  const anvil = spawn("anvil", ["--fork-url", RPC_URLS[0], "--port", String(PORT), "--silent"], {
+  const anvil = spawn("anvil", ["--fork-url", TESTNET_RPC_URLS[0], "--port", String(PORT), "--silent"], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const tmp = mkdtempSync(path.join(tmpdir(), "eas-relay-"));
@@ -95,7 +95,7 @@ async function main() {
     const badgeA = { eventName: "Fork Direct Event", category: "attendance", description: "direct attest on anvil fork" };
     const { request } = await client.simulateContract({
       account: ISSUER,
-      address: EAS_ADDRESS,
+      address: TESTNET_EAS_ADDRESS,
       abi: easAbi,
       functionName: "attest",
       args: [
@@ -107,11 +107,11 @@ async function main() {
     });
     const txA = await issuerWallet.writeContract(request);
     const rcA = await client.waitForTransactionReceipt({ hash: txA });
-    const logA = rcA.logs.find((l) => l.address.toLowerCase() === EAS_ADDRESS.toLowerCase());
+    const logA = rcA.logs.find((l) => l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase());
     const uidA = logA?.data as Hex;
     console.log(`\n[Mode A] tx=${txA} uid=${uidA} gas=${rcA.gasUsed} fee=${formatEther(rcA.gasUsed * rcA.effectiveGasPrice)} TEST42`);
     check("Mode A: tx 成功", rcA.status === "success");
-    const attA = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidA] });
+    const attA = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidA] });
     check("Mode A: attester = 発行者ウォレット", attA.attester.toLowerCase() === ISSUER.address.toLowerCase());
     check("Mode A: recipient 一致", attA.recipient.toLowerCase() === RECIPIENT.toLowerCase());
 
@@ -163,7 +163,7 @@ async function main() {
     console.log("\n[relay --dry-run]\n" + dry.out.trim());
     check("relay --dry-run 成功", dry.code === 0 && /検証 OK/.test(dry.out));
 
-    const remote = relay({ RPC_URL: RPC_URLS[0], RELAYER_KEY_FILE: keyPath }, [payloadPath]);
+    const remote = relay({ RPC_URL: TESTNET_RPC_URLS[0], RELAYER_KEY_FILE: keyPath }, [payloadPath]);
     check("relay: リモート RPC は承認なしで拒否", remote.code === 3 && /REFUSING/.test(remote.out));
 
     const issuerBefore = await client.getBalance({ address: ISSUER.address });
@@ -179,8 +179,8 @@ async function main() {
     check("リレイヤーの残高が減る", relayerAfter < relayerBefore, `${formatEther(relayerBefore)} -> ${formatEther(relayerAfter)}`);
 
     if (uidB) {
-      const attB = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidB] });
-      check("Mode B: EAS 上の attester = EIP712Proxy", attB.attester.toLowerCase() === EIP712_PROXY_ADDRESS.toLowerCase());
+      const attB = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidB] });
+      check("Mode B: EAS 上の attester = EIP712Proxy", attB.attester.toLowerCase() === TESTNET_EIP712_PROXY_ADDRESS.toLowerCase());
     }
 
     // 同じ署名の再利用は拒否される（UsedSignature）
@@ -226,7 +226,7 @@ async function main() {
     const attestExp = async (exp: bigint) =>
       client.simulateContract({
         account: ISSUER,
-        address: EAS_ADDRESS,
+        address: TESTNET_EAS_ADDRESS,
         abi: easAbi,
         functionName: "attest",
         args: [{ schema: BADGE_SCHEMA_UID, data: { recipient: RECIPIENT, expirationTime: exp, revocable: true, refUID: ZERO_BYTES32, data: encodeBadgeData(badgeE), value: 0n } }],
@@ -241,7 +241,7 @@ async function main() {
     const simE = await attestExp(expAt);
     const txE = await issuerWallet.writeContract(simE.request);
     const rcE = await client.waitForTransactionReceipt({ hash: txE });
-    const uidE = rcE.logs.find((l) => l.address.toLowerCase() === EAS_ADDRESS.toLowerCase())?.data as Hex;
+    const uidE = rcE.logs.find((l) => l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase())?.data as Hex;
     const chainNow = (await client.getBlock()).timestamp;
     const v4a = await loadBadges(RECIPIENT, client, "rpc", Number(chainNow));
     const eA = v4a.badges.find((b) => b.uid.toLowerCase() === uidE.toLowerCase());
@@ -267,7 +267,7 @@ async function main() {
     check("肩代わり発行（期限つき）がリレイヤーで成功", sentX.code === 0, "");
     const uidX = (sentX.out.match(/attestation UID: (0x[0-9a-fA-F]{64})/)?.[1] ?? null) as Hex | null;
     if (uidX) {
-      const aX = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidX] });
+      const aX = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidX] });
       check("EAS に expirationTime が記録されている", aX.expirationTime === msgX.expirationTime);
     }
     // 過去の expirationTime を署名したペイロードは送信前検証で拒否
@@ -283,7 +283,7 @@ async function main() {
     console.log("\n[取り消し]");
     const unauthorized = async (acct: typeof RELAYER, uid: Hex) => {
       try {
-        await client.simulateContract({ account: acct, address: EAS_ADDRESS, abi: easAbi, functionName: "revoke", args: [{ schema: BADGE_SCHEMA_UID, data: { uid, value: 0n } }] });
+        await client.simulateContract({ account: acct, address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "revoke", args: [{ schema: BADGE_SCHEMA_UID, data: { uid, value: 0n } }] });
         return false;
       } catch {
         return true;
@@ -292,11 +292,11 @@ async function main() {
     check("直接取り消し: 発行者以外は拒否（AccessDenied）", await unauthorized(RELAYER, uidA));
     if (uidB) check("肩代わり発行の UID は発行者本人でも EAS.revoke では取り消せない（attester=proxy）", await unauthorized(ISSUER, uidB));
 
-    const simR = await client.simulateContract({ account: ISSUER, address: EAS_ADDRESS, abi: easAbi, functionName: "revoke", args: [{ schema: BADGE_SCHEMA_UID, data: { uid: uidA, value: 0n } }] });
+    const simR = await client.simulateContract({ account: ISSUER, address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "revoke", args: [{ schema: BADGE_SCHEMA_UID, data: { uid: uidA, value: 0n } }] });
     const txR = await issuerWallet.writeContract(simR.request);
     const rcR = await client.waitForTransactionReceipt({ hash: txR });
     check("直接取り消し（EAS.revoke）成功", rcR.status === "success", `gas=${rcR.gasUsed}`);
-    const attA2 = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidA] });
+    const attA2 = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidA] });
     check("revocationTime が記録された", attA2.revocationTime !== 0n);
     const vR = await loadBadges(RECIPIENT, client, "rpc");
     check("閲覧: 取り消し済みの status=revoked", vR.badges.find((b) => b.uid.toLowerCase() === uidA.toLowerCase())?.status === "revoked");
@@ -323,7 +323,7 @@ async function main() {
       const okP = await mkRevoke(ISSUER, uidB, 3600n, "revoke-ok.json");
       const dryR = relay({ RPC_URL: FORK_URL }, [okP, "--dry-run"]);
       check("取り消しペイロード --dry-run 成功", dryR.code === 0 && /取り消し/.test(dryR.out) && /検証 OK/.test(dryR.out));
-      const remoteR = relay({ RPC_URL: RPC_URLS[0], RELAYER_KEY_FILE: keyPath }, [okP]);
+      const remoteR = relay({ RPC_URL: TESTNET_RPC_URLS[0], RELAYER_KEY_FILE: keyPath }, [okP]);
       check("取り消し: リモート RPC は承認なしで拒否", remoteR.code === 3 && /REFUSING/.test(remoteR.out));
       const issuerBal0 = await client.getBalance({ address: ISSUER.address });
       const sentR = relay({ RPC_URL: FORK_URL, RELAYER_KEY_FILE: keyPath }, [okP]);
@@ -331,7 +331,7 @@ async function main() {
       check("肩代わり取り消し（revokeByDelegation）成功", sentR.code === 0 && /送信結果/.test(sentR.out));
       check("取り消し出力に鍵が含まれない", !sentR.out.toLowerCase().includes(relayerKeyHex.slice(2, 40)));
       check("発行者の残高は減らない（取り消しのガスもリレイヤー負担）", issuerBal0 === (await client.getBalance({ address: ISSUER.address })));
-      const attB2 = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidB] });
+      const attB2 = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [uidB] });
       check("肩代わり発行の revocationTime が記録された", attB2.revocationTime !== 0n);
       const vB = await loadBadges(RECIPIENT2, client, "rpc");
       const bB = vB.badges.find((b) => b.uid.toLowerCase() === uidB.toLowerCase());
@@ -340,7 +340,7 @@ async function main() {
       const again = relay({ RPC_URL: FORK_URL, RELAYER_KEY_FILE: keyPath }, [okP]);
       check("同じ取り消しの再送は検証で拒否（取り消し済み）", again.code === 2 && /すでに取り消し済み/.test(again.out));
       // proxy の元発行者記録は変わらない
-      const orig = await client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uidB] });
+      const orig = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uidB] });
       check("proxy.getAttester は元の署名者のまま", orig.toLowerCase() === ISSUER.address.toLowerCase());
     }
 

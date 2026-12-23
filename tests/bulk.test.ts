@@ -152,11 +152,11 @@ describe("結果 CSV", () => {
       rows,
       badge: { eventName: '=HYPERLINK("http://x")', category: "a,b", description: "line1\nline2" },
       expirationTime: 0n,
-      addressUrl: (a) => `https://testnet-scan.infinitedrive.xyz/address/${a}`,
+      addressUrl: (a) => `https://scan.infinitedrive.xyz/address/${a}`,
     });
     const lines = csv.split("\r\n");
     expect(lines[0]).toBe("recipient,attestation_uid,status,tx_hash,tx_url,recipient_url,event_name,category,description,expiration_unix");
-    expect(lines[1]).toContain(`${A1},0x${"ab".repeat(32)},issued,0x${"cd".repeat(32)},https://testnet-scan.infinitedrive.xyz/tx/0x${"cd".repeat(32)}`);
+    expect(lines[1]).toContain(`${A1},0x${"ab".repeat(32)},issued,0x${"cd".repeat(32)},https://scan.infinitedrive.xyz/tx/0x${"cd".repeat(32)}`);
     expect(csv).toContain(`"'=HYPERLINK(""http://x"")"`); // 先頭に ' を付け、二重引用符をエスケープ
     expect(csv).toContain('"a,b"');
     expect(csv).toContain('"line1\nline2"');

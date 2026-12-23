@@ -12,7 +12,7 @@ import path from "node:path";
 import type { Page } from "puppeteer-core";
 import { createPublicClient, createWalletClient, http, type Address } from "viem";
 import { anvilAccount } from "../tests/anvilAccounts";
-import { testnetChain, BADGE_SCHEMA_UID, EAS_ADDRESS } from "../src/chain";
+import { testnetChain, BADGE_SCHEMA_UID, TESTNET_EAS_ADDRESS } from "../src/chain";
 import { easAbi } from "../src/abi";
 import { ZERO_BYTES32 } from "../src/eip712";
 import { encodeBadgeData } from "../src/schema";
@@ -65,7 +65,7 @@ async function main() {
     const now = Math.floor(Date.now() / 1000);
     const mk = async (eventName: string, category: string, description: string, exp: number) => {
       const hash = await wc.writeContract({
-        address: EAS_ADDRESS, abi: easAbi, functionName: "attest",
+        address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "attest",
         args: [{ schema: BADGE_SCHEMA_UID, data: { recipient, expirationTime: BigInt(exp), revocable: true, refUID: ZERO_BYTES32, data: encodeBadgeData({ eventName, category, description }), value: 0n } }],
       });
       await fork.waitForTransactionReceipt({ hash });
