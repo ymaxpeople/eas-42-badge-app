@@ -3065,6 +3065,7 @@ async function estimateGiveGas() {
     return;
   }
   state.give.gasState = "estimating";
+  state.give.gasFee = null;
   updateGivePreconfirmGasDom(parsed);
   try {
     const gasPrice = await publicClient.getGasPrice();

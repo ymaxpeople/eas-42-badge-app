@@ -466,7 +466,7 @@ export function renderBadgeCard(
             ${b.txHash ? `<dt>${esc(t("card.issueTx"))}</dt><dd class="mono">${link(txUrl(b.txHash), b.txHash)}</dd>` : ""}
             <dt>${esc(t("card.recipient"))}</dt><dd class="mono">${esc(b.recipient)}</dd>
             <dt>${esc(t("card.issuer"))}</dt><dd>${isSupporter ? `<span>${esc(t("supporter.issuerLabel"))}</span><br>` : isGasFish ? `<span>${esc(t("gasfish.issuerLabel"))}</span><br>` : ""}${renderAddress(b.issuer, { label: t("card.copyIssuer") })}</dd>
-            ${isGasFish ? `<dt>${esc(t("give.targetAddressLabel"))}</dt><dd><span>${esc(gfTargetLabel)}</span>${gfDestAddr ? `<br>${renderAddress(gfDestAddr, { full: true })}` : ""}</dd><dt>${esc(t("techGasFish.schema"))}</dt><dd><span>${esc(t("gasfish.schemaLabel"))}</span><br><span class="mono">${esc(GAS_FISH_SCHEMA_STRING)}</span></dd><dt>${esc(t("card.statusLabel"))}</dt><dd>${esc(t("gasfish.nonRevocable"))} (revocable=false)</dd>` : ""}
+            ${isGasFish ? `<dt>${esc(t("give.targetAddressLabel"))}</dt><dd><span>${esc(gfTargetLabel)}</span>${gfDestAddr ? `<br>${renderAddress(gfDestAddr, { full: true })}` : ""}</dd><dt>${esc(t("techGasFish.schema"))}</dt><dd class="mono">${esc(GAS_FISH_SCHEMA_STRING)}</dd><dt>${esc(t("card.statusLabel"))}</dt><dd>${esc(t("gasfish.nonRevocable"))} (revocable=false)</dd>` : ""}
             ${isSupporter ? `<dt>${esc(t("techPool.supporterSchema"))}</dt><dd>${esc(t("supporter.schemaLabel"))}</dd><dt>${esc(t("card.statusLabel"))}</dt><dd>${esc(t("supporter.nonRevocable"))} (revocable=false)</dd>` : ""}
             <dt>${esc(t("card.issuedAt"))}</dt><dd>${esc(fmtTime(b.time))}</dd>
             ${isGasFish ? `<dt>${esc(t("techGasFish.noteLabel"))}</dt><dd>${esc(t("give.unofficialLabel"))}</dd>` : ""}

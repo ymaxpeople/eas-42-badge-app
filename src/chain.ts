@@ -47,15 +47,15 @@ const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).en
 const rawGasFishSchema = (viteEnv.VITE_GAS_FISH_SCHEMA_UID ?? "").trim();
 const rawGasFishRelay = (viteEnv.VITE_GAS_FISH_RELAY_ADDRESS ?? "").trim();
 
-/** Gas FISH スキーマ UID（テストネット実デプロイ承認後に確定。未設定時は空文字）。 */
+/** Gas FISH スキーマ UID（2026-12-23 JST にテストネットへ実デプロイ・検証済み。VITE_GAS_FISH_SCHEMA_UID で上書き可能）。 */
 export const GAS_FISH_SCHEMA_UID: Hex | "" = /^0x[0-9a-fA-F]{64}$/.test(rawGasFishSchema)
   ? (rawGasFishSchema as Hex)
-  : "";
+  : ("0x06a0f0520666fd69225b403b3f495e258cb8eca7ffdabed68ca14fb695b7ea41" as Hex);
 
-/** Gas FISH 所有者なし中継コントラクト（テストネット実デプロイ承認後に確定。未設定時は空文字）。 */
+/** Gas FISH 所有者なし中継コントラクト（2026-12-23 JST にテストネットへ実デプロイ・検証済み。VITE_GAS_FISH_RELAY_ADDRESS で上書き可能）。 */
 export const OWNERLESS_GAS_FISH_RELAY_ADDRESS: Address | "" = /^0x[0-9a-fA-F]{40}$/.test(rawGasFishRelay)
   ? (rawGasFishRelay as Address)
-  : "";
+  : ("0x5BA14e42fd479537bf23E73Cf625FecDaae593f1" as Address);
 
 export const GAS_FISH_RELAY_ADDRESS: Address | "" = OWNERLESS_GAS_FISH_RELAY_ADDRESS;
 
