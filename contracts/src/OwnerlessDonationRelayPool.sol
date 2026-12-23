@@ -36,6 +36,7 @@ contract OwnerlessDonationRelayPool is ReentrancyGuard {
     error DailyBudgetExhausted(uint256 day);
     error PoolBalanceInsufficient();
     error ReimbursementTransferFailed();
+    error OnlyEOARelayer();
 
     // ---------------------------------------------------------------------
     // Events
@@ -63,6 +64,9 @@ contract OwnerlessDonationRelayPool is ReentrancyGuard {
     /// @dev 計測後に発生する分（日次枠の SSTORE・ETH 送金・イベント・guard 解除）。ローカル anvil 実測（返金差引後）: 初回 relay ≈ 50.0k、2 回目以降の relayAttest ≈ 11.26k、relayRevoke ≈ 11.22k。
     ///      最小ケースを下回る 11,000 とし、超過払い戻しを防ぐ。
     uint256 public constant POST_MEASUREMENT_GAS = 11_000;
+    /// @notice 払い戻し単価の上限に上乗せする優先手数料の最大値（監査 M-02 対応）。
+    /// @dev 上限 = min(block.basefee + MAX_PRIORITY_FEE_WEI, maxGasPriceWei)。`baseFeeMultiplier` は互換性のため保持するが払い戻し計算には使わない。
+    uint256 public constant MAX_PRIORITY_FEE_WEI = 1 gwei;
 
     // ---------------------------------------------------------------------
     // Immutables
@@ -204,6 +208,8 @@ contract OwnerlessDonationRelayPool is ReentrancyGuard {
         nonReentrant
         returns (bytes32 uid)
     {
+        // 監査 H-01 対応: コントラクト経由のバッチ呼び出し（intrinsic gas を複数回払い戻させる攻撃）を防ぐため EOA からの直接呼び出しのみ許可する。
+        if (msg.sender != tx.origin) revert OnlyEOARelayer();
         uint256 gasStart = gasleft();
         _validateCommon(request.schema, request.deadline);
         if (request.data.data.length > maxDataBytes) revert DataTooLong(request.data.data.length, maxDataBytes);
@@ -219,6 +225,8 @@ contract OwnerlessDonationRelayPool is ReentrancyGuard {
 
     /// @notice 発行者の委任署名つき取り消しリクエストを提出し、ガス代の実費相当をプールから受け取る。発行と同じ日次枠を共有する。
     function relayRevokeByDelegation(DelegatedProxyRevocationRequest calldata request) external nonReentrant {
+        // 監査 H-01 対応: EOA からの直接呼び出しのみ許可する。
+        if (msg.sender != tx.origin) revert OnlyEOARelayer();
         uint256 gasStart = gasleft();
         _validateCommon(request.schema, request.deadline);
         if (request.data.value != 0) revert ValueNotAllowed();
@@ -288,15 +296,20 @@ contract OwnerlessDonationRelayPool is ReentrancyGuard {
         cost = zeros * 4 + (len - zeros) * 16;
     }
 
-    /// @notice 払い戻し計算に使うガス単価 = min(tx.gasprice, basefee==0 ? maxGasPrice : min(basefee*multiplier, maxGasPrice))
+    /// @notice 払い戻し計算に使うガス単価の上限 = min(block.basefee + 1 gwei, maxGasPriceWei)。監査 M-02 対応（旧: min(basefee * multiplier, maxGasPriceWei)）。
+    /// @dev block.basefee が uint256 の上限付近でもオーバーフローしないよう、加算前に比較する。
+    function _gasPriceCap() internal view returns (uint256 cap) {
+        uint256 maxPrice = maxGasPriceWei;
+        uint256 baseFee = block.basefee;
+        if (baseFee >= maxPrice) return maxPrice;
+        cap = baseFee + MAX_PRIORITY_FEE_WEI;
+        if (cap > maxPrice) cap = maxPrice;
+    }
+
+    /// @notice 払い戻し計算に使うガス単価 = min(tx.gasprice, min(block.basefee + 1 gwei, maxGasPriceWei))
     function _cappedGasPrice() internal view returns (uint256 price) {
         price = tx.gasprice;
-        uint256 baseFee = block.basefee;
-        uint256 cap = maxGasPriceWei;
-        if (baseFee != 0) {
-            uint256 dyn = baseFee * baseFeeMultiplier;
-            if (dyn < cap) cap = dyn;
-        }
+        uint256 cap = _gasPriceCap();
         if (cap < price) price = cap;
     }
 
@@ -326,12 +339,7 @@ contract OwnerlessDonationRelayPool is ReentrancyGuard {
     {
         uint256 day = block.timestamp / 1 days;
         uint256 spent = day == currentDay ? dailySpentWei : 0;
-        uint256 baseFee = block.basefee;
-        uint256 cap = maxGasPriceWei;
-        if (baseFee != 0) {
-            uint256 dyn = baseFee * baseFeeMultiplier;
-            if (dyn < cap) cap = dyn;
-        }
+        uint256 cap = _gasPriceCap();
         return (
             address(this).balance,
             dailyBudgetWei,

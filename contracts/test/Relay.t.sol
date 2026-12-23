@@ -349,16 +349,20 @@ contract RelayTest is PoolTestBase {
         assertEq(budget, DAILY);
         assertEq(spent, 0);
         assertEq(rem, DAILY);
-        assertEq(cap, 10 gwei); // basefee 5 gwei * 2
+        assertEq(cap, 6 gwei); // M-02: basefee 5 gwei + 1 gwei
         assertEq(day, block.timestamp / 1 days);
 
         vm.fee(15 gwei);
         (, , , , cap,) = pool.poolStatus();
-        assertEq(cap, 20 gwei); // 絶対上限
+        assertEq(cap, 16 gwei); // basefee 15 gwei + 1 gwei
+
+        vm.fee(25 gwei);
+        (, , , , cap,) = pool.poolStatus();
+        assertEq(cap, 20 gwei); // 絶対上限 maxGasPriceWei
 
         vm.fee(0);
         (, , , , cap,) = pool.poolStatus();
-        assertEq(cap, 20 gwei);
+        assertEq(cap, 1 gwei); // basefee 0 + 1 gwei
     }
 
     // -----------------------------------------------------------------
@@ -370,10 +374,10 @@ contract RelayTest is PoolTestBase {
         uint256 before = address(pool).balance;
         _relay(attestReq(badgeData(), dl(), ISSUER_PK, issuer), relayer);
         uint256 paid = before - address(pool).balance;
-        // 上限 10 gwei で計算されているので、1000 gwei なら桁違いに大きくなるはずだが maxReimb 0.02 未満
-        assertLt(paid, 600_000 * 10 gwei);
-        assertGt(paid, 300_000 * 10 gwei);
-        emit log_named_uint("paid at capped 10 gwei", paid);
+        // M-02: 上限 6 gwei（basefee 5 gwei + 1 gwei）で計算される
+        assertLt(paid, 600_000 * 6 gwei);
+        assertGt(paid, 300_000 * 6 gwei);
+        emit log_named_uint("paid at capped 6 gwei", paid);
     }
 
     function test_reimbursement_neverExceedsRelayerFee_underSpike() public {
@@ -390,18 +394,169 @@ contract RelayTest is PoolTestBase {
         assertLt(received, (g0 - g1) * 1000 gwei);
     }
 
+    /// @dev 参照実装（M-02）: 上限 = min(baseFee + 1 gwei, maxGasPriceWei)、結果 = min(gasPrice, 上限)
+    function _expectedCapped(uint256 baseFee, uint256 gasPrice) internal pure returns (uint256) {
+        uint256 cap = MAX_GAS_PRICE;
+        if (baseFee < MAX_GAS_PRICE) {
+            cap = baseFee + 1 gwei;
+            if (cap > MAX_GAS_PRICE) cap = MAX_GAS_PRICE;
+        }
+        return gasPrice < cap ? gasPrice : cap;
+    }
+
+    function _expectedCap(uint256 baseFee) internal pure returns (uint256) {
+        return _expectedCapped(baseFee, type(uint256).max);
+    }
+
     function testFuzz_cappedGasPrice(uint256 baseFee, uint256 gasPrice) public {
+        // basefee / tx.gasprice は cheatcode 制約で < 2^64 の全範囲（上限付近を含む）
+        baseFee = bound(baseFee, 0, type(uint64).max);
+        gasPrice = bound(gasPrice, 0, type(uint64).max);
+        vm.fee(baseFee);
+        vm.txGasPrice(gasPrice);
+        uint256 p = pool.cappedGasPrice();
+        assertEq(p, _expectedCapped(baseFee, gasPrice));
+        assertLe(p, gasPrice);
+        assertLe(p, MAX_GAS_PRICE);
+        assertLe(p, baseFee + 1 gwei);
+        (, , , , uint256 statusCap,) = pool.poolStatus();
+        assertEq(statusCap, _expectedCap(baseFee));
+    }
+
+    function testFuzz_cappedGasPrice_realisticRange(uint256 baseFee, uint256 gasPrice) public {
         baseFee = bound(baseFee, 0, 1000 gwei);
         gasPrice = bound(gasPrice, 0, 5000 gwei);
         vm.fee(baseFee);
         vm.txGasPrice(gasPrice);
-        uint256 p = pool.cappedGasPrice();
-        uint256 cap = MAX_GAS_PRICE;
-        if (baseFee != 0 && baseFee * 2 < cap) cap = baseFee * 2;
-        uint256 expected = gasPrice < cap ? gasPrice : cap;
-        assertEq(p, expected);
-        assertLe(p, gasPrice);
-        assertLe(p, MAX_GAS_PRICE);
+        assertEq(pool.cappedGasPrice(), _expectedCapped(baseFee, gasPrice));
+    }
+
+    // -----------------------------------------------------------------
+    // M-02: ガス単価上限 = basefee + 1 gwei（maxGasPriceWei で頭打ち）
+    // -----------------------------------------------------------------
+    function test_m02_cap_basefee0_is1Gwei() public {
+        vm.fee(0);
+        vm.txGasPrice(1000 gwei);
+        assertEq(pool.cappedGasPrice(), 1 gwei);
+        assertEq(pool.MAX_PRIORITY_FEE_WEI(), 1 gwei);
+    }
+
+    function test_m02_cap_basefee5Gwei_is6Gwei() public {
+        vm.fee(5 gwei);
+        vm.txGasPrice(1000 gwei);
+        assertEq(pool.cappedGasPrice(), 6 gwei);
+        // 42 Chain メインネット実測 eth_gasPrice 5.625 gwei は上限 6 gwei 以内なのでそのまま払い戻し単価になる
+        vm.txGasPrice(5.625 gwei);
+        assertEq(pool.cappedGasPrice(), 5.625 gwei);
+    }
+
+    function test_m02_cap_basefee19_5Gwei_is20Gwei() public {
+        vm.fee(19.5 gwei);
+        vm.txGasPrice(1000 gwei);
+        assertEq(pool.cappedGasPrice(), 20 gwei);
+    }
+
+    function test_m02_cap_basefee25Gwei_is20Gwei() public {
+        vm.fee(25 gwei);
+        vm.txGasPrice(1000 gwei);
+        assertEq(pool.cappedGasPrice(), 20 gwei);
+    }
+
+    function test_m02_cap_belowCap_returnsTxGasPrice() public {
+        vm.fee(5 gwei);
+        vm.txGasPrice(5.5 gwei);
+        assertEq(pool.cappedGasPrice(), 5.5 gwei);
+    }
+
+    function test_m02_cap_extremeBasefee_noOverflow() public {
+        vm.txGasPrice(type(uint64).max);
+        vm.fee(type(uint64).max);
+        assertEq(pool.cappedGasPrice(), MAX_GAS_PRICE);
+        vm.fee(type(uint64).max - 0.5 gwei);
+        assertEq(pool.cappedGasPrice(), MAX_GAS_PRICE);
+        vm.fee(MAX_GAS_PRICE - 1 gwei); // 境界: ちょうど 20 gwei
+        assertEq(pool.cappedGasPrice(), 20 gwei);
+        vm.fee(MAX_GAS_PRICE - 1 gwei - 1);
+        assertEq(pool.cappedGasPrice(), 20 gwei - 1);
+    }
+
+    function test_m02_reimbursement_priorityFeeInflation_isBounded() public {
+        // 旧仕様では basefee 5 gwei * 2 = 10 gwei まで払い戻された。新仕様では 6 gwei が上限。
+        vm.fee(5 gwei);
+        vm.txGasPrice(5 gwei);
+        uint256 b0 = address(pool).balance;
+        _relay(attestReq(badgeData(), dl(), ISSUER_PK, issuer), relayer);
+        uint256 paidBase = b0 - address(pool).balance;
+
+        vm.warp(block.timestamp + 2 days); // 日次枠リセット
+        vm.txGasPrice(1000 gwei); // 優先手数料を極端に積む
+        b0 = address(pool).balance;
+        _relay(attestReq(abi.encode(string("p"), string("q"), string("r")), dl(), ISSUER_PK, issuer), relayer);
+        uint256 paidInflated = b0 - address(pool).balance;
+        emit log_named_uint("paid at tx.gasprice=basefee", paidBase);
+        emit log_named_uint("paid at tx.gasprice=1000 gwei", paidInflated);
+        // 同じ処理内容なので、水増し後の払い戻しは basefee 時の 6/5 倍 + わずかな差以内
+        // 2 件目は日次枠 SSTORE が warm 等でわずかにガスが異なるため 2% の余裕を持たせる
+        assertLe(paidInflated * 5 * 100, paidBase * 6 * 102);
+        assertGt(paidInflated, paidBase);
+    }
+
+    // -----------------------------------------------------------------
+    // H-01: コントラクト経由のリレイは拒否
+    // -----------------------------------------------------------------
+    function test_h01_batchContract_relayAttest_revertsOnlyEOA() public {
+        BatchRelayAttacker attacker = new BatchRelayAttacker(pool);
+        DelegatedProxyAttestationRequest[] memory reqs = new DelegatedProxyAttestationRequest[](3);
+        for (uint256 i; i < 3; i++) {
+            reqs[i] = attestReq(abi.encode(string("a"), string("b"), vm.toString(i)), dl(), ISSUER_PK, issuer);
+        }
+        uint256 poolBefore = address(pool).balance;
+        vm.prank(relayer, relayer); // EOA が攻撃コントラクトを呼ぶ → pool から見ると msg.sender はコントラクト
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
+        attacker.batchAttest(reqs);
+        assertEq(address(pool).balance, poolBefore);
+        assertEq(pool.dailySpentWei(), 0);
+        assertEq(address(attacker).balance, 0);
+    }
+
+    function test_h01_batchContract_relayRevoke_revertsOnlyEOA() public {
+        bytes32 uid = _relay(attestReq(badgeData(), dl(), ISSUER_PK, issuer), relayer);
+        uint256 spent = pool.dailySpentWei();
+        BatchRelayAttacker attacker = new BatchRelayAttacker(pool);
+        DelegatedProxyRevocationRequest[] memory reqs = new DelegatedProxyRevocationRequest[](1);
+        reqs[0] = revokeReq(uid, dl());
+        uint256 poolBefore = address(pool).balance;
+        vm.prank(relayer, relayer);
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
+        attacker.batchRevoke(reqs);
+        assertEq(address(pool).balance, poolBefore);
+        assertEq(pool.dailySpentWei(), spent);
+        assertEq(eas.getAttestation(uid).revocationTime, 0);
+    }
+
+    function test_h01_directCallFromContract_reverts_evenIfOriginIsEOA() public {
+        BatchRelayAttacker attacker = new BatchRelayAttacker(pool);
+        DelegatedProxyAttestationRequest memory r = attestReq(badgeData(), dl(), ISSUER_PK, issuer);
+        // msg.sender = 攻撃コントラクト, tx.origin = EOA relayer
+        vm.prank(address(attacker), relayer);
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
+        pool.relayAttestByDelegation(r);
+
+        bytes32 uid = _relay(attestReq(badgeData(), dl(), ISSUER_PK, issuer), relayer);
+        DelegatedProxyRevocationRequest memory rv = revokeReq(uid, dl()); // prank は次の呼び出し 1 回だけ有効なので先に作る
+        vm.prank(address(attacker), relayer);
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
+        pool.relayRevokeByDelegation(rv);
+    }
+
+    function test_h01_eoaRelayer_stillSucceeds() public {
+        assertEq(relayer.code.length, 0);
+        bytes32 uid = _relay(attestReq(badgeData(), dl(), ISSUER_PK, issuer), relayer);
+        assertTrue(eas.isAttestationValid(uid));
+        DelegatedProxyRevocationRequest memory rv = revokeReq(uid, dl());
+        vm.prank(relayer, relayer);
+        pool.relayRevokeByDelegation(rv);
+        assertGt(eas.getAttestation(uid).revocationTime, 0);
     }
 
     function testFuzz_reimbursement_boundedByCaps(uint256 baseFee, uint256 gasPrice) public {
@@ -421,11 +576,14 @@ contract RelayTest is PoolTestBase {
     // -----------------------------------------------------------------
     // Malicious relayers
     // -----------------------------------------------------------------
+    // 監査 H-01 修正後は、コントラクトからのリレイは払い戻し処理に到達する前に OnlyEOARelayer で拒否される。
+    // （ETH 受け取りを拒否するコントラクト・再入攻撃コントラクトも同様に入口で拒否されるため、
+    //   ReimbursementTransferFailed / ReentrancyGuard は到達不能な多層防御として残る。）
     function test_revertingReceiver_revertsCleanly() public {
         RevertingReceiver rr = new RevertingReceiver(pool);
         uint256 poolBefore = address(pool).balance;
         DelegatedProxyAttestationRequest memory r = attestReq(badgeData(), dl(), ISSUER_PK, issuer);
-        vm.expectRevert(OwnerlessDonationRelayPool.ReimbursementTransferFailed.selector);
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
         rr.relayAttest(r);
         assertEq(address(pool).balance, poolBefore);
         assertEq(pool.dailySpentWei(), 0);
@@ -437,7 +595,7 @@ contract RelayTest is PoolTestBase {
         uint256 poolBefore = address(pool).balance;
         uint256 spent = pool.dailySpentWei();
         DelegatedProxyRevocationRequest memory rv = revokeReq(uid, dl());
-        vm.expectRevert(OwnerlessDonationRelayPool.ReimbursementTransferFailed.selector);
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
         rr.relayRevoke(rv);
         assertEq(address(pool).balance, poolBefore);
         assertEq(pool.dailySpentWei(), spent);
@@ -448,35 +606,41 @@ contract RelayTest is PoolTestBase {
         Reenterer attacker = new Reenterer(pool);
         DelegatedProxyAttestationRequest memory r2 = attestReq(abi.encode(string("e"), string("f"), string("g")), dl(), ISSUER_PK, issuer);
         attacker.setPayload(abi.encodeCall(pool.relayAttestByDelegation, (r2)));
-        uint256 before = address(attacker).balance;
         uint256 poolBefore = address(pool).balance;
-        attacker.relayAttest(attestReq(badgeData(), dl(), ISSUER_PK, issuer));
-        assertEq(attacker.reentryAttempts(), 1);
-        assertEq(attacker.reentryFailures(), 1);
-        // 払い戻しは 1 回分のみ
-        uint256 paid = before == address(attacker).balance ? 0 : address(attacker).balance - before;
-        assertEq(poolBefore - address(pool).balance, paid);
-        assertEq(pool.dailySpentWei(), paid);
+        DelegatedProxyAttestationRequest memory r1 = attestReq(badgeData(), dl(), ISSUER_PK, issuer);
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
+        attacker.relayAttest(r1);
+        assertEq(attacker.reentryAttempts(), 0);
+        assertEq(address(attacker).balance, 0);
+        assertEq(address(pool).balance, poolBefore);
+        assertEq(pool.dailySpentWei(), 0);
     }
 
     function test_reentrancy_onRevoke_blocked() public {
         bytes32 uid = _relay(attestReq(badgeData(), dl(), ISSUER_PK, issuer), relayer);
         Reenterer attacker = new Reenterer(pool);
-        attacker.setPayload(abi.encodeCall(pool.relayRevokeByDelegation, (revokeReq(uid, dl()))));
+        DelegatedProxyRevocationRequest memory rv = revokeReq(uid, dl());
+        attacker.setPayload(abi.encodeCall(pool.relayRevokeByDelegation, (rv)));
         uint256 spentBefore = pool.dailySpentWei();
-        attacker.relayRevoke(revokeReq(uid, dl()));
-        assertEq(attacker.reentryAttempts(), 1);
-        assertEq(attacker.reentryFailures(), 1);
-        uint256 got = address(attacker).balance;
-        assertEq(pool.dailySpentWei(), spentBefore + got);
+        uint256 poolBefore = address(pool).balance;
+        vm.expectRevert(OwnerlessDonationRelayPool.OnlyEOARelayer.selector);
+        attacker.relayRevoke(rv);
+        assertEq(attacker.reentryAttempts(), 0);
+        assertEq(address(pool).balance, poolBefore);
+        assertEq(pool.dailySpentWei(), spentBefore);
+        assertEq(eas.getAttestation(uid).revocationTime, 0);
     }
+}
 
-    function test_reentrancy_guard_errorSelector() public {
-        Reenterer attacker = new Reenterer(pool);
-        DelegatedProxyAttestationRequest memory r2 = attestReq(abi.encode(string("e"), string("f"), string("g")), dl(), ISSUER_PK, issuer);
-        attacker.setPayload(abi.encodeCall(pool.relayAttestByDelegation, (r2)));
-        attacker.relayAttest(attestReq(badgeData(), dl(), ISSUER_PK, issuer));
-        // OZ v5 ReentrancyGuardReentrantCall()
-        assertEq(bytes4(attacker.lastRevertData()), bytes4(keccak256("ReentrancyGuardReentrantCall()")));
+/// @dev 監査 H-01 の再現用: 1 tx 内で複数回 relay を呼ぶバッチコントラクト。
+contract BatchRelayAttacker {
+    OwnerlessDonationRelayPool public pool;
+    constructor(OwnerlessDonationRelayPool p) { pool = p; }
+    function batchAttest(DelegatedProxyAttestationRequest[] calldata reqs) external {
+        for (uint256 i; i < reqs.length; i++) pool.relayAttestByDelegation(reqs[i]);
     }
+    function batchRevoke(DelegatedProxyRevocationRequest[] calldata reqs) external {
+        for (uint256 i; i < reqs.length; i++) pool.relayRevokeByDelegation(reqs[i]);
+    }
+    receive() external payable {}
 }
