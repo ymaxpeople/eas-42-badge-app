@@ -208,6 +208,8 @@ export const ja = {
     retry: "もう一度検索する",
     notFoundTitle: "このアドレスが受け取ったバッジは見つかりませんでした。",
     notFoundBody: "アドレスが正しいか確認してください。発行直後は反映まで数十秒かかることがあります。",
+    partialTitle: "一部のバッジを取得できませんでした",
+    partialBody: "サポーターバッジまたは Gas FISH バッジの取得が一時的に失敗したため、一覧が不完全な可能性があります。少し時間をおいて、もう一度お試しください。",
     summary: {
       one: "{n} 件のバッジが見つかりました（有効 {valid} ／ 期限切れ {expired} ／ 取り消し済み {revoked}）",
       other: "{n} 件のバッジが見つかりました（有効 {valid} ／ 期限切れ {expired} ／ 取り消し済み {revoked}）",
@@ -418,6 +420,8 @@ export const ja = {
     receivedEmptyIssue: "バッジを発行する",
     receivedError: "バッジの一覧を取得できませんでした。通信状況を確認してください。",
     receivedRetry: "もう一度読み込む",
+    partialTitle: "一部のバッジを取得できませんでした",
+    partialBody: "サポーターバッジまたは Gas FISH バッジの取得が一時的に失敗したため、一覧が不完全な可能性があります。少し時間をおいて、もう一度お試しください。",
     issuedTitle: "発行したバッジ",
     issuedLead: "オンチェーンの直接発行分と、この端末で発行・署名した記録を表示します。",
     issuedEmpty: "このアドレスで発行したバッジはまだありません。",

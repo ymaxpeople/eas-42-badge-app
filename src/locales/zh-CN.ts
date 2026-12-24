@@ -206,6 +206,8 @@ export const zhCN = {
     retry: "重新加载",
     notFoundTitle: "未找到该地址收到的徽章。",
     notFoundBody: "请检查地址是否正确。刚签发的徽章可能需要数十秒才会同步显示。",
+    partialTitle: "部分徽章未能加载",
+    partialBody: "赞助者徽章或 Gas FISH 徽章暂时无法加载，因此此列表可能不完整。请稍后再试一次。",
     summary: {
       one: "找到 {n} 枚徽章（有效 {valid} ／ 已过期 {expired} ／ 已撤销 {revoked}）",
       other: "找到 {n} 枚徽章（有效 {valid} ／ 已过期 {expired} ／ 已撤销 {revoked}）",
@@ -416,6 +418,8 @@ export const zhCN = {
     receivedEmptyIssue: "签发徽章",
     receivedError: "无法获取徽章列表，请检查网络连接。",
     receivedRetry: "重新加载",
+    partialTitle: "部分徽章未能加载",
+    partialBody: "赞助者徽章或 Gas FISH 徽章暂时无法加载，因此此列表可能不完整。请稍后再试一次。",
     issuedTitle: "签发的徽章",
     issuedLead: "显示链上直接签发的记录以及本设备签发或签名的记录。",
     issuedEmpty: "该地址尚未签发过徽章。",

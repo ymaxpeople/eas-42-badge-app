@@ -1,7 +1,12 @@
 <!DOCTYPE html>
 <html lang="ja" data-theme="light">
   <head>
-    <script>(function(){var t;try{t=localStorage.getItem("42badge-theme")}catch(e){}t=t==="dark"?"dark":"light";document.documentElement.dataset.theme=t;document.addEventListener("DOMContentLoaded",function(){var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="dark"?"#14161B":"#F6F3EC");});})();</script>
+    <!-- CSP: インラインスクリプトなし（テーマ初期化は ./theme-init.js）。style 属性（style="..."）を使うため style-src のみ 'unsafe-inline'。 -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://evm.infinitedrive.xyz https://scan.infinitedrive.xyz https://evm-rpc-testnet.infinitedrive.xyz https://testnet-scan.infinitedrive.xyz; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
+    <script src="./theme-init.js"></script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#F6F3EC" />

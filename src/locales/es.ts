@@ -207,6 +207,8 @@ export const es = {
     retry: "Buscar de nuevo",
     notFoundTitle: "No se encontraron insignias recibidas por esta dirección.",
     notFoundBody: "Compruebe que la dirección sea correcta. Justo después de emitir, puede tardar unas decenas de segundos en aparecer.",
+    partialTitle: "No se pudieron cargar algunas insignias",
+    partialBody: "Las insignias de patrocinador o de Gas FISH no se pudieron cargar temporalmente, por lo que esta lista puede estar incompleta. Espere un momento e inténtelo de nuevo.",
     summary: {
       one: "Se encontró {n} insignia (válidas {valid} / caducadas {expired} / revocadas {revoked})",
       other: "Se encontraron {n} insignias (válidas {valid} / caducadas {expired} / revocadas {revoked})",
@@ -417,6 +419,8 @@ export const es = {
     receivedEmptyIssue: "Emitir una insignia",
     receivedError: "No se pudo obtener la lista de insignias. Compruebe su conexión de red.",
     receivedRetry: "Volver a cargar",
+    partialTitle: "No se pudieron cargar algunas insignias",
+    partialBody: "Las insignias de patrocinador o de Gas FISH no se pudieron cargar temporalmente, por lo que esta lista puede estar incompleta. Espere un momento e inténtelo de nuevo.",
     issuedTitle: "Insignias emitidas",
     issuedLead: "Muestra emisiones directas en la cadena y registros emitidos o firmados en este dispositivo.",
     issuedEmpty: "Todavía no hay insignias emitidas desde esta dirección.",

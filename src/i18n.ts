@@ -5,6 +5,7 @@
  *  - 辞書は静的 import（初回描画のちらつきを避ける）
  *  - 中国語用 Web フォント（Noto Sans SC / Noto Serif SC）は zh-CN 表示時のみ動的に読み込む
  */
+import { escapeHtml } from "./escape";
 import { ja, type Messages } from "./locales/ja";
 import { en } from "./locales/en";
 import { es } from "./locales/es";
@@ -102,9 +103,7 @@ export function onLangChange(fn: (lang: Lang) => void): () => void {
 
 // ---- 文字列の取得と差し込み ----
 
-function escHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
+const escHtml = escapeHtml;
 
 function lookup(dict: unknown, key: string): unknown {
   let cur: unknown = dict;

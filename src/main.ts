@@ -68,7 +68,7 @@ import { applyDocumentLang, fmtShortDate, fmtTime, isLang, onLangChange, renderL
 import { applyTheme, renderThemeSwitch, type Theme } from "./theme";
 import { previewExpiry, renderBadgePreview, type PreviewModel } from "./preview";
 import { readProxyDomain } from "./proxyDomain";
-import { loadBadges, loadIssuedBadges, makePublicClient, type Badge } from "./badges";
+import { loadBadges, loadIssuedBadges, makePublicClient, type Badge, type PartialBadgeKind } from "./badges";
 import { renderCertSkeleton, renderCertificateCard, renderSampleCertificateCard, shortUid } from "./cert";
 import { muteBadge, partitionMutedBadges, readMutedBadges, unmuteBadge } from "./mute";
 import {
@@ -293,6 +293,7 @@ const state = {
     badges: [] as Badge[],
     error: null as unknown,
     source: null as ViewSource | null,
+    partial: [] as PartialBadgeKind[],
     filter: "all" as FilterKey,
     notice: null as ViewNotice | null,
   },
@@ -300,7 +301,13 @@ const state = {
     searchAddr: "",
     searchErr: null as string | null,
     loadedFor: null as Address | null,
-    received: { loading: false, loaded: false, badges: [] as Badge[], error: null as unknown },
+    received: {
+      loading: false,
+      loaded: false,
+      badges: [] as Badge[],
+      error: null as unknown,
+      partial: [] as PartialBadgeKind[],
+    },
     issued: { loading: false, loaded: false, items: [] as IssuedBadgeItem[], error: null as unknown },
   },
   rv: null as RevokeModel | null,
@@ -447,17 +454,29 @@ function render(focusId?: string) {
 
 // ================================================================ ホーム
 
+/** 一部のバッジ種別（サポーター / Gas FISH）のログを取得できなかったときの、操作を妨げない警告。 */
+function renderPartialWarning(partial: readonly PartialBadgeKind[], scope: "home" | "view", retryAction: string, retryLabel: string): string {
+  if (partial.length === 0) return "";
+  return (
+    renderNotice("warn", t(`${scope}.partialTitle`), esc(t(`${scope}.partialBody`)), `data-partial-failure="${partial.join(",")}"`) +
+    `<div class="actions"><button class="btn small" type="button" data-action="${retryAction}">${esc(retryLabel)}</button></div>`
+  );
+}
+
 function renderHomeReceived(): string {
   const r = state.home.received;
   if (r.loading) return renderCertSkeleton(2);
   if (r.error) {
     return `${renderNotice("danger", t("home.receivedError"), esc(friendlyError(r.error).body))}<div class="actions"><button class="btn" type="button" data-action="retry-home-received">${esc(t("home.receivedRetry"))}</button></div>`;
   }
+  const partialHtml = r.loaded ? renderPartialWarning(r.partial, "home", "retry-home-received", t("home.receivedRetry")) : "";
   if (!r.loaded || r.badges.length === 0) {
+    // 一部取得できなかったときは「まだありません」と断言せず、警告だけを出す
+    if (partialHtml) return partialHtml;
     return `<div class="empty-box"><p class="hint">${esc(t("home.receivedEmpty"))}</p><div class="actions"><a class="btn small primary" href="#/issue" data-tab="issue">${esc(t("home.receivedEmptyIssue"))}</a><button class="btn small" type="button" data-tab="view">${esc(t("home.receivedEmptyAction"))}</button></div></div>`;
   }
   const { visible, muted } = partitionMutedBadges(r.badges, state.mute.uids);
-  return `${renderMuteToast()}<div class="badge-list">${visible.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true, gasFishTargets: currentGasFishTargets() })).join("")}</div>${renderMutedSection(muted)}`;
+  return `${partialHtml}${renderMuteToast()}<div class="badge-list">${visible.map((b) => renderBadgeCard(b, { account: state.account, allowMute: true, gasFishTargets: currentGasFishTargets() })).join("")}</div>${renderMutedSection(muted)}`;
 }
 
 function renderHomeIssued(): string {
@@ -543,15 +562,15 @@ function updateHomeSections() {
 async function loadHomeReceived() {
   const account = state.account;
   if (!account) return;
-  state.home.received = { loading: true, loaded: false, badges: [], error: null };
+  state.home.received = { loading: true, loaded: false, badges: [], error: null, partial: [] };
   updateHomeSections();
   try {
     const res = await loadBadges(account, publicClient);
     if (state.account?.toLowerCase() !== account.toLowerCase()) return;
-    state.home.received = { loading: false, loaded: true, badges: res.badges, error: null };
+    state.home.received = { loading: false, loaded: true, badges: res.badges, error: null, partial: res.partialFailures };
   } catch (err) {
     if (state.account?.toLowerCase() !== account.toLowerCase()) return;
-    state.home.received = { loading: false, loaded: false, badges: [], error: err };
+    state.home.received = { loading: false, loaded: false, badges: [], error: err, partial: [] };
   }
   updateHomeSections();
 }
@@ -1729,7 +1748,10 @@ function renderViewResult(): string {
     return `${h}${renderErrorNotice(v.error)}<div class="actions"><button class="btn" type="button" data-action="retry-search">${esc(t("view.retry"))}</button></div>`;
   }
   if (!v.searched) return h;
+  const partialHtml = renderPartialWarning(v.partial, "view", "retry-search", t("view.retry"));
   if (v.badges.length === 0) {
+    // 一部取得できなかったときは「見つかりませんでした」と断言せず、警告だけを出す
+    if (partialHtml) return `${h}${partialHtml}`;
     return `${h}${renderNotice("info", t("view.notFoundTitle"), esc(t("view.notFoundBody")))}`;
   }
   const { visible, muted } = partitionMutedBadges(v.badges, state.mute.uids);
@@ -1745,6 +1767,7 @@ function renderViewResult(): string {
       ? t("mute.summaryWithMuted", { n: v.badges.length, m: muted.length })
       : tp("view.summary", c.all, { valid: c.valid, expired: c.expired, revoked: c.revoked });
   return `${h}
+    ${partialHtml}
     ${renderMuteToast()}
     <p class="lead" style="margin:var(--sp-5) 0 0" data-count="${v.badges.length}">${esc(summaryText)}</p>
     <div class="filters" role="group" aria-label="${esc(t("view.filterLabel"))}">${keys
@@ -1786,13 +1809,15 @@ async function doSearch(keepNotice = false) {
   v.error = null;
   updateView();
   try {
-    const { badges, source, fallbackReason } = await loadBadges(addr, publicClient);
+    const { badges, source, fallbackReason, partialFailures } = await loadBadges(addr, publicClient);
     v.badges = badges;
+    v.partial = partialFailures;
     v.searched = true;
     v.source = source === "blockscout" ? { kind: "blockscout" } : { kind: "rpc", reason: fallbackReason || undefined };
     history.replaceState(null, "", `#/view/${addr}`);
   } catch (err) {
     v.badges = [];
+    v.partial = [];
     v.searched = false;
     v.error = err;
   }

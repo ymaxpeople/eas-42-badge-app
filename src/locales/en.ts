@@ -203,6 +203,8 @@ export const en = {
     retry: "Search again",
     notFoundTitle: "No badges received by this address were found.",
     notFoundBody: "Please check that the address is correct. Right after issuing, it may take a few tens of seconds to appear.",
+    partialTitle: "Some badges could not be loaded",
+    partialBody: "Supporter badges or Gas FISH badges could not be loaded temporarily, so this list may be incomplete. Please wait a moment and try again.",
     summary: {
       one: "{n} badge found (valid {valid} / expired {expired} / revoked {revoked})",
       other: "{n} badges found (valid {valid} / expired {expired} / revoked {revoked})",
@@ -413,6 +415,8 @@ export const en = {
     receivedEmptyIssue: "Issue a badge",
     receivedError: "Could not load the badge list. Please check your network connection.",
     receivedRetry: "Reload",
+    partialTitle: "Some badges could not be loaded",
+    partialBody: "Supporter badges or Gas FISH badges could not be loaded temporarily, so this list may be incomplete. Please wait a moment and try again.",
     issuedTitle: "Issued badges",
     issuedLead: "Shows direct on-chain issuances and records issued or signed on this device.",
     issuedEmpty: "No badges issued from this address yet.",
