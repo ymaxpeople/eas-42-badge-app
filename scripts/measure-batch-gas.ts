@@ -7,7 +7,7 @@
 import { createPublicClient, http, type Address } from "viem";
 import { anvilAccount } from "../tests/anvilAccounts";
 import { proxyAbi } from "../src/abi";
-import { BADGE_SCHEMA_UID, EIP712_PROXY_ADDRESS, testnetChain } from "../src/chain";
+import { BADGE_SCHEMA_UID, TESTNET_EIP712_PROXY_ADDRESS, testnetChain } from "../src/chain";
 import { ZERO_BYTES32, proxyAttestTypedData } from "../src/eip712";
 import { readProxyDomain } from "../src/proxyDomain";
 import { encodeBadgeData } from "../src/schema";
@@ -49,7 +49,7 @@ async function main() {
         deadline,
       };
       try {
-        const gas = await client.estimateContractGas({ account: relayer, address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "multiAttestByDelegation", args: [[req]] });
+        const gas = await client.estimateContractGas({ account: relayer, address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "multiAttestByDelegation", args: [[req]] });
         console.log(`N=${String(n).padStart(2)}  gas=${gas}  1件あたり ${gas / BigInt(n)}  ブロック上限の ${(Number(gas) / 1e7 * 100).toFixed(1)}%`);
       } catch (e) {
         console.log(`N=${String(n).padStart(2)}  失敗: ${(e as Error).message.split("\n")[0].slice(0, 120)}`);

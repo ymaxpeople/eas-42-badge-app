@@ -13,7 +13,7 @@ import { createPublicClient, createWalletClient, formatEther, http, getAddress, 
 import { anvilAccount } from "./anvilAccounts";
 import { easAbi, proxyAbi } from "../src/abi";
 import { loadBadges } from "../src/badges";
-import { BADGE_SCHEMA_UID, EAS_ADDRESS, EIP712_PROXY_ADDRESS, RPC_URLS, testnetChain } from "../src/chain";
+import { BADGE_SCHEMA_UID, TESTNET_EAS_ADDRESS, TESTNET_EIP712_PROXY_ADDRESS, TESTNET_RPC_URLS, testnetChain } from "../src/chain";
 import { ZERO_BYTES32, buildBatchPayload, proxyAttestTypedData } from "../src/eip712";
 import { BATCH_GAS_BUDGET, MAX_BATCH_SIZE, buildResultsCsv, extractAttestedUids, maxBatchFor } from "../src/bulk";
 import { readProxyDomain } from "../src/proxyDomain";
@@ -50,7 +50,7 @@ async function waitRpc() {
 
 async function main() {
   process.env.PATH = `${process.env.HOME}/.foundry/bin:${process.env.PATH ?? ""}`;
-  const anvil = spawn("anvil", ["--fork-url", RPC_URLS[0], "--port", String(PORT), "--gas-limit", "10000000", "--silent"], { stdio: ["ignore", "pipe", "pipe"] });
+  const anvil = spawn("anvil", ["--fork-url", TESTNET_RPC_URLS[0], "--port", String(PORT), "--gas-limit", "10000000", "--silent"], { stdio: ["ignore", "pipe", "pipe"] });
   const tmp = mkdtempSync(path.join(tmpdir(), "eas-bulk-"));
   try {
     await waitRpc();
@@ -105,7 +105,7 @@ async function main() {
     const dry = relay({ RPC_URL: FORK_URL }, [f5, "--dry-run"]);
     console.log("\n[relay --dry-run]\n" + dry.out.trim());
     check("--dry-run 成功（検証 OK + ガス見積もり）", dry.code === 0 && /検証 OK/.test(dry.out) && /見積もりガス/.test(dry.out) && /送信しません/.test(dry.out));
-    const remote = relay({ RPC_URL: RPC_URLS[0], RELAYER_KEY_FILE: keyPath }, [f5]);
+    const remote = relay({ RPC_URL: TESTNET_RPC_URLS[0], RELAYER_KEY_FILE: keyPath }, [f5]);
     check("リモート RPC は承認なしで拒否（exit 3）", remote.code === 3 && /REFUSING/.test(remote.out));
 
     const outJson = path.join(tmp, "result.json");
@@ -123,11 +123,11 @@ async function main() {
     const rc = await client.getTransactionReceipt({ hash: result.txHash });
     check("tx 成功", rc.status === "success");
     for (let i = 0; i < 5; i++) {
-      const att = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [result.items[i].uid] });
-      const who = await client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [result.items[i].uid] });
+      const att = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [result.items[i].uid] });
+      const who = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [result.items[i].uid] });
       check(`[${i + 1}] recipient / schema / 有効期限 / 本来の発行者(getAttester)=署名者`, getAddress(att.recipient) === rcpts5[i] && att.schema === BADGE_SCHEMA_UID && att.expirationTime === block.timestamp + 30n * 86_400n && getAddress(who) === getAddress(ISSUER.address));
     }
-    const uids = extractAttestedUids(rc.logs, rcpts5, EAS_ADDRESS);
+    const uids = extractAttestedUids(rc.logs, rcpts5, TESTNET_EAS_ADDRESS);
     check("extractAttestedUids がリレイヤー結果と一致", uids.every((u, i) => u.uid === result.items[i].uid));
     const csv = buildResultsCsv({ rows: uids.map((u) => ({ recipient: u.recipient, uid: u.uid, status: "issued" as const, txHash: result.txHash })), badge, expirationTime: 0n, addressUrl: (a) => `https://testnet-scan.infinitedrive.xyz/address/${a}` });
     check("結果 CSV が 1 + 5 行", csv.trim().split("\r\n").length === 6);
@@ -204,7 +204,7 @@ async function main() {
     const issuerWallet = createWalletClient({ account: ISSUER, chain: testnetChain, transport: http(FORK_URL, { timeout: 240_000 }) });
     const { request } = await client.simulateContract({
       account: ISSUER,
-      address: EAS_ADDRESS,
+      address: TESTNET_EAS_ADDRESS,
       abi: easAbi,
       functionName: "multiAttest",
       args: [[{ schema: BADGE_SCHEMA_UID, data: rcptsD.map((recipient) => ({ recipient, expirationTime: 0n, revocable: true, refUID: ZERO_BYTES32, data: encodeBadgeData(badge), value: 0n })) }]],
@@ -212,11 +212,11 @@ async function main() {
     const txD = await issuerWallet.writeContract(request);
     const rcD = await client.waitForTransactionReceipt({ hash: txD });
     check("直接 multiAttest: 1 tx で 6 件", rcD.status === "success");
-    const uD = extractAttestedUids(rcD.logs, rcptsD, EAS_ADDRESS);
+    const uD = extractAttestedUids(rcD.logs, rcptsD, TESTNET_EAS_ADDRESS);
     check("直接 multiAttest: UID を受取人ごとに取り出せ、attester = 発行者ウォレット", await (async () => {
       for (const u of uD) {
         if (!u.uid) return false;
-        const att = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [u.uid] });
+        const att = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [u.uid] });
         if (getAddress(att.attester) !== getAddress(ISSUER.address) || getAddress(att.recipient) !== u.recipient) return false;
       }
       return true;

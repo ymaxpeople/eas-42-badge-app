@@ -20,7 +20,7 @@ import {
   EIP712_PROXY_ADDRESS,
   RPC_LOG_RANGE_LIMIT,
   RPC_URLS,
-  testnetChain,
+  appChain,
 } from "./chain";
 import { easAbi, proxyAbi } from "./abi";
 import { decodeBadgeData, type BadgeData } from "./schema";
@@ -62,7 +62,7 @@ export type Badge = {
 export function makePublicClient(rpcUrl?: string): PublicClient {
   const urls = rpcUrl ? [rpcUrl] : [...RPC_URLS];
   return createPublicClient({
-    chain: testnetChain,
+    chain: appChain,
     transport: urls.length === 1 ? http(urls[0]) : fallback(urls.map((u) => http(u))),
   });
 }

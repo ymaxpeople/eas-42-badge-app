@@ -3,7 +3,7 @@
  * 文言は辞書（src/locales/*.ts）から t() で引く。オンチェーンの値（イベント名・カテゴリ・説明）、アドレス、UID、Tx は翻訳しない。
  * 見た目は src/style.css（CSS 変数）側で決まる。マークアップの構造とクラス名はここに集約している。
  */
-import { addressUrl, GAS_FISH_SCHEMA_STRING, NATIVE_SYMBOL, txUrl } from "./chain";
+import { addressUrl, GAS_FISH_SCHEMA_STRING, IS_MAINNET, NATIVE_SYMBOL, txUrl } from "./chain";
 import { formatTokenAmount, POOL_PARAMS, type ByteCountStatus, type PoolState } from "./pool";
 import { GAS_FISH_MAINNET_ADDRESSES, gasFishTargetLabel, TARGET_BURNS, TARGET_INTERNAL } from "./gasFish";
 import type { Badge } from "./badges";
@@ -172,7 +172,7 @@ export function renderErrorNotice(err: unknown, opts: { allowSwitchMode?: boolea
   return renderNotice(
     "danger",
     title,
-    `${esc(body)}${f.code === "insufficient-funds" ? `<br>${esc(t("error.insufficientFaucet"))}` : ""}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
+    `${esc(body)}${f.code === "insufficient-funds" && !IS_MAINNET ? `<br>${esc(t("error.insufficientFaucet"))}` : ""}${action}<details class="tech"><summary>${esc(t("tech.errorDetail"))}</summary><div class="body"><pre class="json">${esc(f.raw)}</pre></div></details>`,
     `data-error="true" data-error-code="${f.code}"`,
   );
 }
@@ -595,7 +595,7 @@ export function renderBulkResult(m: BulkResultModel, extraTech = ""): string {
       </div>
       <details class="tech"><summary>${esc(t("bulk.resultTech"))}</summary><div class="body"><dl class="kv">
         <dt>${esc(t("result.transaction"))}</dt><dd class="mono" data-out="tx">${link(txUrl(m.txHash), m.txHash)}</dd>
-        ${m.gasUsed !== undefined ? `<dt>${esc(t("bulk.gasTotal"))}</dt><dd data-out="fee">${m.gasUsed} gas${m.feeWei !== undefined ? ` ／ ${formatEther(m.feeWei)} TEST42` : ""}</dd>` : ""}
+        ${m.gasUsed !== undefined ? `<dt>${esc(t("bulk.gasTotal"))}</dt><dd data-out="fee">${m.gasUsed} gas${m.feeWei !== undefined ? ` ／ ${formatEther(m.feeWei)} ${NATIVE_SYMBOL}` : ""}</dd>` : ""}
         ${extraTech}
       </dl></div></details>
     </div>

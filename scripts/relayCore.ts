@@ -14,8 +14,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { easAbi, proxyAbi } from "../src/abi";
 import {
   BADGE_SCHEMA_UID,
-  EAS_ADDRESS,
-  EIP712_PROXY_ADDRESS,
+  TESTNET_EAS_ADDRESS,
+  TESTNET_EIP712_PROXY_ADDRESS,
   TESTNET_CHAIN_ID,
   testnetChain,
 } from "../src/chain";
@@ -98,15 +98,15 @@ async function verifyCommon(
   const chainId = await client.getChainId();
   if (chainId !== TESTNET_CHAIN_ID) errors.push(`RPC の chainId が ${chainId}（想定 ${TESTNET_CHAIN_ID}）`);
   if (domain.chainId !== TESTNET_CHAIN_ID) errors.push(`ペイロードの chainId が ${domain.chainId}（想定 ${TESTNET_CHAIN_ID}）`);
-  if (getAddress(domain.verifyingContract) !== getAddress(EIP712_PROXY_ADDRESS)) {
-    errors.push(`domain.verifyingContract が EIP712Proxy ${EIP712_PROXY_ADDRESS} ではありません`);
+  if (getAddress(domain.verifyingContract) !== getAddress(TESTNET_EIP712_PROXY_ADDRESS)) {
+    errors.push(`domain.verifyingContract が EIP712Proxy ${TESTNET_EIP712_PROXY_ADDRESS} ではありません`);
   }
   if (schema.toLowerCase() !== BADGE_SCHEMA_UID.toLowerCase()) {
     errors.push(`schema がバッジスキーマ ${BADGE_SCHEMA_UID} ではありません`);
   }
   const [[, onName, onVersion, onChainId, onContract], onSep] = await Promise.all([
-    client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "eip712Domain" }),
-    client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getDomainSeparator" }),
+    client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "eip712Domain" }),
+    client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getDomainSeparator" }),
   ]);
   if (domain.name !== onName) errors.push(`domain.name "${domain.name}" がオンチェーン "${onName}" と異なります`);
   if (domain.version !== onVersion) errors.push(`domain.version "${domain.version}" がオンチェーン "${onVersion}" と異なります`);
@@ -168,18 +168,18 @@ export async function verifyRevokePayload(payload: DelegatedRevokePayload, clien
   const { localSep, onSep } = await verifyCommon(domain, message.schema, message.value, message.deadline, client, errors);
 
   // 対象アテステーションの状態
-  const att = await client.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [message.uid] });
+  const att = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [message.uid] });
   if (att.uid === ("0x" + "00".repeat(32))) {
     errors.push(`UID ${message.uid} のアテステーションが存在しません`);
   } else {
     if (att.schema.toLowerCase() !== message.schema.toLowerCase()) errors.push("対象アテステーションの schema が message.schema と異なります");
     if (!att.revocable) errors.push("このアテステーションは取り消し不可（revocable=false）です");
     if (att.revocationTime !== 0n) errors.push(`すでに取り消し済みです（revocationTime=${att.revocationTime}）`);
-    if (getAddress(att.attester) !== getAddress(EIP712_PROXY_ADDRESS)) {
+    if (getAddress(att.attester) !== getAddress(TESTNET_EIP712_PROXY_ADDRESS)) {
       errors.push(`この UID は proxy 経由の発行ではありません（EAS 上の attester=${att.attester}）。発行したウォレット自身が EAS.revoke で取り消してください`);
     }
   }
-  const original = await client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [message.uid] });
+  const original = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [message.uid] });
   if (original === ZERO_ADDR) errors.push("proxy に発行者の記録がありません（proxy 経由で発行された UID ではありません）");
   else if (getAddress(original) !== getAddress(message.revoker)) {
     errors.push(`message.revoker ${message.revoker} が元の発行者 ${original} と一致しません（元の発行者だけが取り消せます）`);
@@ -329,20 +329,20 @@ export async function submitPayload(
   const { account, client, receipt, txHash } = await sendWithGuards(opts, async (client, account) => {
     const sim = await client.simulateContract({
       account,
-      address: EIP712_PROXY_ADDRESS,
+      address: TESTNET_EIP712_PROXY_ADDRESS,
       abi: proxyAbi,
       functionName: "attestByDelegation",
       args: [req],
     });
-    return { request: { address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "attestByDelegation", args: [...sim.request.args] as unknown[] } };
+    return { request: { address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "attestByDelegation", args: [...sim.request.args] as unknown[] } };
   });
   let uid: Hex | null = null;
   for (const l of receipt.logs) {
-    if (l.address.toLowerCase() === EAS_ADDRESS.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0) uid = l.data;
+    if (l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0) uid = l.data;
   }
   let issuer = message.attester;
   if (uid) {
-    issuer = await client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uid] });
+    issuer = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uid] });
   }
   return {
     kind: "attest",
@@ -375,15 +375,15 @@ export async function submitRevokePayload(
   const { account, receipt, txHash } = await sendWithGuards(opts, async (client, account) => {
     const sim = await client.simulateContract({
       account,
-      address: EIP712_PROXY_ADDRESS,
+      address: TESTNET_EIP712_PROXY_ADDRESS,
       abi: proxyAbi,
       functionName: "revokeByDelegation",
       args: [req],
     });
-    return { request: { address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "revokeByDelegation", args: [...sim.request.args] as unknown[] } };
+    return { request: { address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "revokeByDelegation", args: [...sim.request.args] as unknown[] } };
   });
   const revokedLog = receipt.logs.find(
-    (l) => l.address.toLowerCase() === EAS_ADDRESS.toLowerCase() && l.topics[0] === REVOKED_TOPIC0,
+    (l) => l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase() && l.topics[0] === REVOKED_TOPIC0,
   );
   return {
     kind: "revoke",
@@ -437,14 +437,14 @@ export async function submitBatchPayload(
   const { account, client, receipt, txHash } = await sendWithGuards(opts, async (client, account) => {
     const sim = await client.simulateContract({
       account,
-      address: EIP712_PROXY_ADDRESS,
+      address: TESTNET_EIP712_PROXY_ADDRESS,
       abi: proxyAbi,
       functionName: "multiAttestByDelegation",
       args: [[req]],
     });
-    return { request: { address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "multiAttestByDelegation", args: [...sim.request.args] as unknown[] } };
+    return { request: { address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "multiAttestByDelegation", args: [...sim.request.args] as unknown[] } };
   });
-  const logs = receipt.logs.filter((l) => l.address.toLowerCase() === EAS_ADDRESS.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0);
+  const logs = receipt.logs.filter((l) => l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0);
   if (logs.length !== payload.items.length) throw new Error(`Attested ログが ${logs.length} 件です（想定 ${payload.items.length}）`);
   const items: BatchRelayResult["items"] = [];
   for (let i = 0; i < logs.length; i++) {
@@ -452,7 +452,7 @@ export async function submitBatchPayload(
     // 順序の検証: ログの受取人（indexed topic1）が items[i] と一致すること
     const recipientTopic = getAddress(("0x" + logs[i].topics[1]!.slice(26)) as Address);
     if (recipientTopic !== getAddress(payload.items[i].recipient)) throw new Error(`Attested ログ ${i} の受取人が items[${i}] と一致しません`);
-    const issuer = await client.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uid] });
+    const issuer = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uid] });
     items.push({ recipient: payload.items[i].recipient, uid, issuer });
   }
   return {

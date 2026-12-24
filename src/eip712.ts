@@ -7,7 +7,7 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { BADGE_SCHEMA_UID, EIP712_PROXY_ADDRESS, TESTNET_CHAIN_ID } from "./chain";
+import { BADGE_SCHEMA_UID, EIP712_PROXY_ADDRESS, CHAIN_ID } from "./chain";
 
 /**
  * EIP712Proxy の delegated attestation 用 EIP-712 定義。
@@ -525,7 +525,7 @@ export function parseAnyPayload(input: unknown): AnyPayload {
 }
 
 export const EXPECTED = {
-  chainId: TESTNET_CHAIN_ID,
+  chainId: CHAIN_ID,
   proxy: EIP712_PROXY_ADDRESS,
   schema: BADGE_SCHEMA_UID,
 };

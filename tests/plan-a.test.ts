@@ -238,10 +238,11 @@ describe("P2: プレビュー状態・ガス不足の案内", () => {
     }
   });
 
-  it("ガス不足エラーに TEST42 の入手案内と署名モード切替ボタンを出す", () => {
+  it("ガス不足エラーに署名モード切替ボタンを出す（メインネットではテストネット Faucet 案内を出さない）", () => {
     setLang("ja", false);
     const html = renderErrorNotice(new AppError("insufficient-funds", "insufficient funds"));
-    expect(html).toContain("https://testnet-faucet.xenia88.xyz/");
+    expect(html).toContain("ガス代（42）が足りません");
+    expect(html).not.toContain("testnet-faucet");
     expect(html).toContain('data-action="switch-mode"');
     expect(html).toContain("署名モードに切り替える");
   });

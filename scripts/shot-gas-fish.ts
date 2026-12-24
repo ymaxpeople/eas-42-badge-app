@@ -19,9 +19,9 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
-  EAS_ADDRESS,
-  OWNERLESS_POOL_ADDRESS,
-  SCHEMA_REGISTRY_ADDRESS,
+  TESTNET_EAS_ADDRESS,
+  TESTNET_OWNERLESS_POOL_ADDRESS,
+  TESTNET_SCHEMA_REGISTRY_ADDRESS,
   testnetChain,
 } from "../src/chain";
 import {
@@ -73,8 +73,8 @@ async function runForkTransactions(): Promise<{
     ...process.env,
     PATH: `${process.env.HOME}/.foundry/bin:${process.env.PATH}`,
     PRIVATE_KEY: ANVIL_PK0,
-    EAS_ADDRESS,
-    SCHEMA_REGISTRY_ADDRESS,
+    TESTNET_EAS_ADDRESS,
+    TESTNET_SCHEMA_REGISTRY_ADDRESS,
     BURNS_ADDRESS: MOCK_BURNS,
     INTERNAL_ADDRESS: MOCK_INTERNAL,
     MIN_AMOUNT_WEI: "100000000000000000",
@@ -749,7 +749,7 @@ async function main() {
               if (card) card.open = true;
             }
           },
-          { ...opts, addr: acct1.address, poolAddr: OWNERLESS_POOL_ADDRESS, relayAddr: relayAddress },
+          { ...opts, addr: acct1.address, poolAddr: TESTNET_OWNERLESS_POOL_ADDRESS, relayAddr: relayAddress },
         );
         await sleep(60);
       };

@@ -18,7 +18,7 @@ import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import type { Browser, ElementHandle, Page } from "puppeteer-core";
 import { anvilAccount } from "../tests/anvilAccounts";
 import { easAbi, proxyAbi } from "../src/abi";
-import { BADGE_SCHEMA_UID, EAS_ADDRESS, EIP712_PROXY_ADDRESS, RPC_URLS, testnetChain } from "../src/chain";
+import { BADGE_SCHEMA_UID, TESTNET_EAS_ADDRESS, TESTNET_EIP712_PROXY_ADDRESS, TESTNET_RPC_URLS, testnetChain } from "../src/chain";
 import { loadKeyFromFile } from "./relayCore";
 import { installWallet } from "./walletBridge";
 
@@ -26,7 +26,7 @@ const TARGET = process.env.TARGET === "real" ? "real" : "fork";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const FORK_PORT = 18548;
 const FORK_URL = `http://127.0.0.1:${FORK_PORT}`;
-const RPC_URL = TARGET === "real" ? RPC_URLS[0] : FORK_URL;
+const RPC_URL = TARGET === "real" ? TESTNET_RPC_URLS[0] : FORK_URL;
 const OUT = process.env.SHOT_DIR ?? (TARGET === "real" ? path.join(ROOT, "relay-out", "bulk-real") : path.join(ROOT, "relay-out", "bulk-fork"));
 const PORT = 4181;
 const LANG = process.env.UI_LANG === "en" ? "en" : "ja";
@@ -89,7 +89,7 @@ async function main() {
     issuer = loadKeyFromFile(writeKey("issuer.key", anvilAccount(1)));
     relayerKeyFile = writeKey("relayer.key", anvilAccount(2));
     relayerAddress = loadKeyFromFile(relayerKeyFile).address;
-    const anvil = spawn("anvil", ["--fork-url", RPC_URLS[0], "--port", String(FORK_PORT), "--gas-limit", "10000000", "--silent"], { stdio: "ignore", detached: true });
+    const anvil = spawn("anvil", ["--fork-url", TESTNET_RPC_URLS[0], "--port", String(FORK_PORT), "--gas-limit", "10000000", "--silent"], { stdio: "ignore", detached: true });
     children.push(anvil);
     await waitPort(FORK_PORT, 60_000);
   }
@@ -412,11 +412,11 @@ async function main() {
 
     // ===================== 5. チェーン上の検証（アプリとは独立）=====================
     const rc = await chain.getTransactionReceipt({ hash: result.txHash });
-    check("tx の status = success（1 つの tx）", rc.status === "success" && getAddress(rc.to!) === getAddress(EIP712_PROXY_ADDRESS));
+    check("tx の status = success（1 つの tx）", rc.status === "success" && getAddress(rc.to!) === getAddress(TESTNET_EIP712_PROXY_ADDRESS));
     for (let i = 0; i < N; i++) {
       const [att, who] = await Promise.all([
-        chain.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [result.items[i].uid] }),
-        chain.readContract({ address: EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [result.items[i].uid] }),
+        chain.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [result.items[i].uid] }),
+        chain.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [result.items[i].uid] }),
       ]);
       check(`[${i + 1}] on-chain: recipient / schema / 取り消されていない / 発行者 = 署名者`, getAddress(att.recipient) === recipients[i] && att.schema === BADGE_SCHEMA_UID && att.revocationTime === 0n && getAddress(who) === getAddress(issuer.address));
     }
@@ -458,7 +458,7 @@ async function main() {
       await waitSel(dPage, '[data-result="bulk-issued"]');
       check("直接 bulk: 署名ダイアログ 0 回（ウォレットの送信確認 1 回）・3 件発行", (await sigCalls(dPage)) === 0 && (await dPage.$$('[data-result="bulk-issued"] tr[data-row-status="issued"]')).length === 3);
       const dUids = await dPage.$$eval('[data-result="bulk-issued"] [data-out="uid"]', (els) => els.map((e) => (e.textContent ?? "").trim().split(/\s+/)[0]));
-      const att = await chain.readContract({ address: EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [dUids[0] as Hex] });
+      const att = await chain.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [dUids[0] as Hex] });
       check("直接 bulk: attester = 発行者ウォレット本人（proxy ではない）", getAddress(att.attester) === getAddress(direct.address));
       await shot(dPage, "06-direct-result.png");
     }

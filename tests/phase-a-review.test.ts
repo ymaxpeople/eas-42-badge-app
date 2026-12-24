@@ -163,7 +163,7 @@ describe("寄付画面の残高不足エラー", () => {
   it("通常（発行画面）は署名モード切替ボタンを出す", () => {
     expect(renderErrorNotice(err)).toContain('data-action="switch-mode"');
   });
-  it("寄付画面では署名モード切替ボタン・署名モード案内を出さず、残高不足と TEST42 入手案内だけを出す", () => {
+  it("寄付画面では署名モード切替ボタン・署名モード案内を出さず、残高不足の案内だけを出す（メインネットではテストネット Faucet 案内を出さない）", () => {
     for (const lang of LANGS) {
       setLang(lang, false);
       const html = renderErrorNotice(err, { allowSwitchMode: false, context: "donate" });
@@ -172,7 +172,8 @@ describe("寄付画面の残高不足エラー", () => {
       expect(html).not.toContain(t("error.switchToSigned"));
       expect(html).toContain(t("error.insufficientBodyDonate"));
       expect(html).not.toContain(t("error.insufficientBody"));
-      expect(html).toContain("testnet-faucet");
+      expect(html).not.toContain("testnet-faucet");
+      expect(html).not.toContain("TEST42");
     }
     setLang("ja", false);
   });
