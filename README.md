@@ -9,6 +9,7 @@ Infinite Drive（42 Chain）**メインネット**（EVM chainId `421018`）に�
 - テストネット（421018001、単位 TEST42）向けにビルドする場合は `VITE_NETWORK=testnet` を指定します（下記）。
 - ライセンスは [MIT](LICENSE) です。変更の提案・レビューのしかたは [CONTRIBUTING.md](CONTRIBUTING.md) を見てください。
 - Pull Request と `master` への push では、GitHub Actions が `npm ci` → `npm test` → `npm run build` と、`contracts/` での `forge test`（Foundry）を実行します。
+- **公開アプリ（42 Chain メインネット）**: https://ymaxpeople.github.io/eas-42-badge-app/（GitHub Pages、誰でも閲覧可・サインイン不要。`master` 更新時に GitHub Actions で自動デプロイ）
 - 秘密鍵・シークレットはリポジトリに含みません（`.gitignore` 済み）。
 
 ## 接続先: 42 Chain メインネット（既定）
