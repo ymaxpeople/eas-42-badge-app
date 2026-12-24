@@ -8,7 +8,7 @@ Infinite Drive（42 Chain）**メインネット**（EVM chainId `421018`）に�
 - 既定の接続先は **メインネット（421018、単位 42）** です（Phase C、2026-12-23）。メインネットでの操作には実際の 42 が使われます。
 - テストネット（421018001、単位 TEST42）向けにビルドする場合は `VITE_NETWORK=testnet` を指定します（下記）。
 - ライセンスは [MIT](LICENSE) です。変更の提案・レビューのしかたは [CONTRIBUTING.md](CONTRIBUTING.md) を見てください。
-- Pull Request と `master` への push では、GitHub Actions が `npm ci` → `npm test` → `npm run build` を実行します。
+- Pull Request と `master` への push では、GitHub Actions が `npm ci` → `npm test` → `npm run build` と、`contracts/` での `forge test`（Foundry）を実行します。
 - 秘密鍵・シークレットはリポジトリに含みません（`.gitignore` 済み）。
 
 ## 接続先: 42 Chain メインネット（既定）
@@ -128,11 +128,11 @@ VITE_NETWORK=testnet npm run dev
     署名データ（JSON）を運営が `npm run relay` で送信します（ガス代は運営負担）。署名の有効期限は「運営が送信できる期限」。
 - 直接取り消しは、実行時に最新の状態（すでに取り消し済みか／attester が接続ウォレットか）を読み直し、`simulateContract` してから送信します。成功するとダイアログを閉じて一覧を再検索し、「取り消しました」を表示します。
 
-## 表示言語（日本語 / English / Español）
+## 表示言語（日本語 / English / Español / 中文）
 
-ヘッダーの言語スイッチャー（ラジオ。「日本語 / English / Español」）で切り替えます。設計は UI デザイン提案書 `ui-proposal.md` §12。
+ヘッダーの言語スイッチャー（ラジオ。「日本語 / English / Español / 中文」）で切り替えます。設計は UI デザイン提案書 `ui-proposal.md` §12。
 
-- **辞書**: `src/locales/ja.ts`（基準）、`en.ts`、`es.ts`（各 303 キー。型 `Messages` で欠落をコンパイル時に検出）。ランタイムは `src/i18n.ts`（`t()` / `tp()`＝複数形 / `fmtTime()` / `setLang()`）。`{name}` は自動エスケープ、`{name:html}` は組み立て済みの安全な HTML。
+- **辞書**: `src/locales/ja.ts`（基準）、`en.ts`、`es.ts`、`zh-CN.ts`（各 624 キー。型 `Messages` で欠落をコンパイル時に検出）。ランタイムは `src/i18n.ts`（`t()` / `tp()`＝複数形 / `fmtTime()` / `setLang()`）。`{name}` は自動エスケープ、`{name:html}` は組み立て済みの安全な HTML。HTML エスケープは `src/escape.ts` の `escapeHtml()`（`& < > " '` の 5 文字）に統一しています。
 - **初期言語**: `localStorage`（`eas42.lang`）→ ブラウザの言語（`navigator.languages`）→ 日本語。
 - **保存はスイッチャーで選んだときだけ**（自動判定の結果は保存しません。他タブでの変更は `storage` イベントで追従）。`<html lang>`・`<title>`・meta description も切り替わります。
 - **結果はデータで持ち、描画時に翻訳**: 発行結果・署名完了パネル・取り消しダイアログ・エラー・フィールドエラー・接続エラーは「モデル」を `state` に持ち、言語を切り替えると全体が描き直されて新しい言語になります（HTML 文字列を保存しません）。
@@ -166,7 +166,7 @@ RELAYER_KEY_FILE=$HOME/keys/relayer.key CONFIRM_REAL_BROADCAST=USER_APPROVED npm
 ## テスト
 
 ```bash
-npm test             # 単体テスト 125 件（エンコード / EIP-712 / 署名ベクトル / 有効期限 / 取り消し / UI 部品・エラー分類 / 多言語辞書・言語判定・日時 / まとめて発行の検証・上限・CSV・ペイロード）。ネットワーク不要
+npm test             # 単体テスト（エンコード / EIP-712 / 署名ベクトル / 有効期限 / 取り消し / UI 部品・エラー分類 / 多言語辞書・言語判定・日時 / まとめて発行の検証・上限・CSV・ペイロード）。ネットワーク不要
 npm run test:live    # 実メインネットへの読み取り専用テスト（送信なし）
 npm run test:fork    # anvil フォーク E2E: 直接・署名のみ発行、有効期限、直接・署名のみ取り消し、各種拒否ケース、リレイヤーのガード（実チェーンには送らない）
 npm run test:fork-bulk  # まとめて発行の anvil フォーク E2E（ブロックガス上限 10M。署名 N 個 → リレイヤー、異常系、上限の実測、直接 multiAttest）
@@ -207,9 +207,11 @@ src/proxyDomain.ts proxy のドメイン/typehash をオンチェーンから読
 src/badges.ts      Blockscout / RPC(分割) でログ取得、getAttestation で状態確認
 src/wallet.ts      ウォレット接続・ネットワーク追加/切替（42-lp-manager と同じパターン）
 src/ui.ts          画面部品（HTML 文字列を返す純粋関数）・friendlyError（AppError のコードで分類）。マークアップとクラス名はここに集約
-src/i18n.ts        t() / tp() / 言語判定・保存 / JST 日時 / 言語スイッチャー。辞書は src/locales/{ja,en,es}.ts
+src/i18n.ts        t() / tp() / 言語判定・保存 / JST 日時 / 言語スイッチャー。辞書は src/locales/{ja,en,es,zh-CN}.ts
+src/escape.ts      HTML エスケープの共通関数（ui.ts / i18n.ts / cert.ts で共用）
+public/theme-init.js  初回描画前のテーマ反映（CSP `script-src 'self'` のため index.html のインラインスクリプトから外部化）
 src/errors.ts      AppError（コード付きエラー。画面文言はコードから辞書で引く）
-src/main.ts        画面の組み立て・状態（state）・操作（発行 / 閲覧 / 取り消し。イベント委譲）
+src/main.ts        画面の組み立て・状態（state）・操作（ホーム / 発行 / 閲覧 / 取り消し / 寄付 / Gas FISH。イベント委譲）
 src/style.css      スタイル（CSS 変数のトークン。設計書の ui.css ＋ 末尾に実装側の小さな追加）
 scripts/relay.ts   リレイヤー CLI（relayCore.ts に検証・送信ロジック。まとめて発行にも対応）
 scripts/e2e-bulk-ui.ts / measure-batch-gas.ts   まとめて発行の UI E2E・ガス実測（フォーク専用）
@@ -234,3 +236,16 @@ tests/fixtures/    単体テストが照合に使うソース・型付きデー�
 - アプリ内の Blockscout API は CORS が許可されています。将来制限された場合は RPC に自動フォールバックします（速度は落ちます）。
 - Phase C で `chain.ts` の `walletAddChainParams.chainName`（ウォレットに登録するネットワーク名）は「42 Chain Mainnet」にしました。
 - メインネットでのエクスプローラー Verify は 5 コントラクトとも `is_verified: true` ですが、Blockscout 上の表示は *partially verified*（`bytecode_hash = none` のためメタデータ照合が完全一致にならない）です。デプロイ済みバイトコードは immutable 部分を除きローカルビルドと一致します。
+- **Content-Security-Policy**: `index.html` に CSP の meta タグを置いています（`script-src 'self'`、インラインスクリプトなし）。`style` 属性を使うため `style-src` だけ `'unsafe-inline'` を許可し、フォントは Google Fonts、接続先は 42 Chain メインネット／テストネットの RPC と Blockscout に限定しています。meta タグでは指定できない `frame-ancestors` などは含まれません。
+- **バッジ一覧の一部取得失敗**: サポーターバッジ・Gas FISH バッジのログが Blockscout と RPC の両方で取得できなかった場合は、「存在しない」とは扱わず、ホームの「受け取ったバッジ」と閲覧画面に「一部のバッジを取得できませんでした」という警告と再読み込みボタンを表示します（片方の取得元で失敗したときは、もう片方で取り直します）。
+
+### 寄付プール・Gas FISH リレイの運用上の前提（デプロイ済みコントラクトは変更しない）
+
+メインネットの 5 コントラクトは 2026-12-23 にデプロイ・Verify 済みです。`contracts/src/` を変更するとリポジトリのビルド結果が本番バイトコードと一致しなくなるため、以下は**コードを変えずに運用上の前提として記録**します（将来 v2 をデプロイする場合の検討事項）。
+
+- **日次予算の枯渇（グリーフィング）**: `OwnerlessDonationRelayPool` のリレーはパーミッションレスで、リレイヤーに登録や許可は不要です。そのため、攻撃者が使い捨ての EOA から自分の署名（最大 `maxDataBytes` = 1024 B）を自分で relay し続けると、払い戻しとの差額程度の負担でその日の `dailyBudgetWei`（0.05 42 / 日）を消費し、正規ユーザーへのガス代補助を止められます。オーナーがいない設計なので、これを止める管理者操作はありません。`dailyBudgetWei` と `maxReimbursementPerTxWei`（0.02 42）は、被害を 1 日あたりのプール支出の上限に閉じ込めるための仕組みです。予算を使い切っても relay 自体は失敗せず、払い戻しが 0（または残り分だけ）になるだけなので、署名者本人やガス代を自腹で払うリレイヤーは引き続き送信できます。また寄付そのものには影響しません。翌日（UTC の日付境界）には予算が戻ります。
+- **`msg.sender == tx.origin`（EOA 限定）**: プールのリレーは EOA からの直接呼び出しだけを受け付けます（監査 H-01 対応）。スマートアカウント（ERC-4337）や EIP-7702 で委任された EOA は `tx.origin` と一致しないためリレイヤーになれず、通常の EOA リレイヤーが必要です。
+- **`baseFeeMultiplier`**: 監査 M-02 の修正後、払い戻し単価の上限は `min(block.basefee + 1 gwei, maxGasPrice)` で計算します。`baseFeeMultiplier` は払い戻し計算には使われませんが、コンストラクタ引数・immutable の互換性のために残しています（値は保存されるだけで、動作には影響しません）。
+- **calldata ガスの前提**: 払い戻し額の推定に使う `_calldataGas()` は EIP-2028（非ゼロバイト 16 gas / ゼロバイト 4 gas）を前提にしています。将来 EIP-7623 のような calldata の下限ガスが導入されると、リレイヤーへの払い戻しが実費を下回る可能性があります。その場合もリレイヤーが差額を負担するだけで、プールから過大に支払われることはありません。
+- **コンストラクタのスキーマ検証**: 両リレーは `rec.uid` の一致と `!rec.revocable` を確認しますが、`rec.resolver == address(0)` やスキーマ文字列までは確認しません。本番の 3 スキーマは、デプロイ後の読み取り専用検証（56/56 PASS）で resolver `0x0`・スキーマ文字列・revocable 設定が期待どおりであることを確認済みです。
+- **再入ガードの実装差**: プールは OpenZeppelin の `ReentrancyGuard`、`OwnerlessGasFishRelay` は同じエラー名の自前実装を使っています。動作上の違いはありません。

@@ -3,6 +3,7 @@
  * 文言は辞書（src/locales/*.ts）から t() で引く。オンチェーンの値（イベント名・カテゴリ・説明）、アドレス、UID、Tx は翻訳しない。
  * 見た目は src/style.css（CSS 変数）側で決まる。マークアップの構造とクラス名はここに集約している。
  */
+import { escapeHtml } from "./escape";
 import { addressUrl, GAS_FISH_SCHEMA_STRING, IS_MAINNET, NATIVE_SYMBOL, txUrl } from "./chain";
 import { formatTokenAmount, POOL_PARAMS, type ByteCountStatus, type PoolState } from "./pool";
 import { GAS_FISH_MAINNET_ADDRESSES, gasFishTargetLabel, TARGET_BURNS, TARGET_INTERNAL } from "./gasFish";
@@ -18,13 +19,12 @@ export { fmtTime };
 
 // ---------------------------------------------------------------- 基本
 
+/** HTML エスケープ（& < > " ' の 5 文字）。実体は src/escape.ts の escapeHtml。 */
 export function esc(s: unknown): string {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+  return escapeHtml(s);
 }
+
+export { escapeHtml };
 
 export function short(addr: string): string {
   return addr.length > 12 ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : addr;

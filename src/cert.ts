@@ -8,12 +8,11 @@
  *  - サポーターバッジ差分（設計書 第3章）:
  *    種別ラベル「サポーター」、ティアタグ、紋章外周の目盛りをティア本数（1〜3本）の太い目盛りへ置換（発光なし）。
  */
+import { escapeHtml } from "./escape";
 import { fmtShortDate, t } from "./i18n";
 import type { BadgeStatus } from "./expiry";
 
-function escHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
+const escHtml = escapeHtml;
 
 /** 検証番号風の UID 短縮表記（例: 0xf263…f3c）。 */
 export function shortUid(uid: string): string {

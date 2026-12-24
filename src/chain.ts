@@ -9,7 +9,7 @@ import { defineChain, type Address, type Chain, type Hex } from "viem";
  * 出典:
  * - メインネット 5 コントラクト・3 スキーマ: 2026-12-23 JST にメインネットへデプロイ（deployer 0x9798a060…7b725）。
  *   読み取り専用検証 56/56 PASS、エクスプローラー https://scan.infinitedrive.xyz でソースコード Verify 済み（is_verified: true）。
- * - テストネット EAS 3 コントラクト: /workspace/eas-42/deploy-out/testnet/addresses.json（eas-contracts e6e9702, Semver 1.4.0）
+ * - テストネット EAS 3 コントラクト: テストネットのデプロイ結果 addresses.json（eas-contracts e6e9702, Semver 1.4.0）
  * - テストネット イベントバッジスキーマ UID: 2026-12-08 JST に SchemaRegistry.getSchema を RPC で読み取り
  * - テストネット サポータースキーマ UID / OwnerlessDonationRelayPool: 2026-12-22 JST にテストネットへデプロイ・検証済み
  */
