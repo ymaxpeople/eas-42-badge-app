@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "relay": "tsx scripts/relay.ts",
     "deploy:mainnet-ui": "tsx tools/mainnet-deploy/server.ts",
-    "test": "vitest run tests/encoding.test.ts tests/eip712.test.ts tests/payload-vector.test.ts tests/expiry.test.ts tests/revoke.test.ts tests/ui.test.ts tests/i18n.test.ts tests/bulk.test.ts tests/plan-a.test.ts tests/phase-a.test.ts tests/phase-a-review.test.ts tests/verify-mainnet-deploy.test.ts tests/mainnet-deploy-ui.test.ts tests/gas-fish.test.ts tests/phase-c.test.ts tests/review-hardening.test.ts",
+    "test": "vitest run tests/encoding.test.ts tests/eip712.test.ts tests/payload-vector.test.ts tests/expiry.test.ts tests/revoke.test.ts tests/ui.test.ts tests/i18n.test.ts tests/bulk.test.ts tests/plan-a.test.ts tests/phase-a.test.ts tests/phase-a-review.test.ts tests/verify-mainnet-deploy.test.ts tests/mainnet-deploy-ui.test.ts tests/gas-fish.test.ts tests/phase-c.test.ts tests/review-hardening.test.ts tests/bugfix-template-env.test.ts",
     "test:live": "vitest run tests/live-read.test.ts",
     "test:fork": "tsx tests/fork-e2e.ts",
     "test:fork-bulk": "tsx tests/fork-bulk-e2e.ts",
