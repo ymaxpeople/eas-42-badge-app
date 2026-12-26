@@ -18,12 +18,7 @@ import {
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import {
-  TESTNET_EAS_ADDRESS,
-  TESTNET_OWNERLESS_POOL_ADDRESS,
-  TESTNET_SCHEMA_REGISTRY_ADDRESS,
-  testnetChain,
-} from "../src/chain";
+import { TESTNET_OWNERLESS_POOL_ADDRESS, testnetChain } from "../src/chain";
 import {
   GAS_FISH_MAINNET_ADDRESSES,
   OWNERLESS_GAS_FISH_RELAY_ABI,
@@ -73,11 +68,8 @@ async function runForkTransactions(): Promise<{
     ...process.env,
     PATH: `${process.env.HOME}/.foundry/bin:${process.env.PATH}`,
     PRIVATE_KEY: ANVIL_PK0,
-    TESTNET_EAS_ADDRESS,
-    TESTNET_SCHEMA_REGISTRY_ADDRESS,
-    BURNS_ADDRESS: MOCK_BURNS,
-    INTERNAL_ADDRESS: MOCK_INTERNAL,
-    MIN_AMOUNT_WEI: "100000000000000000",
+    GAS_FISH_BURNS_ADDRESS: MOCK_BURNS,
+    GAS_FISH_INTERNAL_ADDRESS: MOCK_INTERNAL,
   };
   const out = execSync(
     `forge script script/DeployGasFishTestnet.s.sol:DeployGasFishTestnet --rpc-url ${ANVIL_URL} --private-key ${ANVIL_PK0} --broadcast -vv`,

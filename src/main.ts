@@ -1231,7 +1231,7 @@ async function runDirectAttest() {
     const { account, walletClient } = await requireWallet();
     await checkSchemaOnchain();
     await refreshBalance(false);
-    if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。");
+    if (state.balance === 0n) throw new AppError("insufficient-funds", `insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。`);
     const data = encodeBadgeData(v.f);
     const request = { schema: BADGE_SCHEMA_UID, data: { recipient: v.recipient, expirationTime: v.expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n } } as const;
     const { request: simReq } = await publicClient.simulateContract({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "attest", args: [request] });
@@ -1469,7 +1469,7 @@ async function runBulkDirect() {
     const { account, walletClient } = await requireWallet();
     await checkSchemaOnchain();
     await refreshBalance(false);
-    if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。");
+    if (state.balance === 0n) throw new AppError("insufficient-funds", `insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。`);
     const data = encodeBadgeData(v.f);
     const request = {
       schema: BADGE_SCHEMA_UID,
@@ -1980,7 +1980,7 @@ async function runRevoke() {
         throw new AppError("not-issuer", `この UID の発行者（EAS 上の attester）は ${att.attester} です。接続中のウォレット ${account} では取り消せません。`);
       }
       await refreshBalance(false);
-      if (state.balance === 0n) throw new AppError("insufficient-funds", "insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。");
+      if (state.balance === 0n) throw new AppError("insufficient-funds", `insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。`);
       const { request } = await publicClient.simulateContract({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "revoke", args: [{ schema: BADGE_SCHEMA_UID, data: { uid, value: 0n } }] });
       show(1);
       const hash = await walletClient.writeContract(request);
