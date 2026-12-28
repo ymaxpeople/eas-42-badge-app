@@ -56,6 +56,7 @@ import {
   proxyAttestTypedData,
   proxyRevokeTypedData,
   recoverProxyAttestSigner,
+  splitSignature,
   recoverProxyRevokeSigner,
   type ProxyAttestMessage,
   type ProxyDomain,
@@ -88,6 +89,15 @@ import {
   relayGasLimitWithHeadroom,
   type PoolState,
 } from "./pool";
+import {
+  evaluateSelfRelayEligibility,
+  netCostWei,
+  parseAttestationRelayed,
+  planSelfRelayFees,
+  selfRelayDeadline,
+  SELF_RELAY_POOL_ABI,
+  type SelfRelayBlockReason,
+} from "./selfRelay";
 import { mergeIssuedBadges, readIssuedHistory, recordIssuedBadge, type IssuedBadgeItem } from "./history";
 import {
   classifyError,
@@ -107,7 +117,6 @@ import {
   renderBulkResult,
   renderRecipientModeSeg,
   type BulkResultModel,
-  renderDeadlineSelect,
   renderErrorNotice,
   issueActionKeys,
   poolByteLimitBlock,
@@ -204,10 +213,21 @@ type BulkSession = {
 type BulkIssued = { model: BulkResultModel; badge: BadgeData; expirationTime: bigint; issuer?: Address };
 
 type IssueOut =
-  | { kind: "progress"; flow: "issue-direct" | "issue-signed" | "bulk-direct" | "bulk-signed"; active: number; error: boolean; txHash?: Hex; err?: unknown; sign?: { done: number; total: number }; resumable?: boolean }
+  | { kind: "progress"; flow: "issue-direct" | "issue-signed" | "issue-self-relay" | "bulk-direct" | "bulk-signed"; active: number; error: boolean; txHash?: Hex; err?: unknown; sign?: { done: number; total: number }; resumable?: boolean }
   | { kind: "bulk-issued"; result: BulkIssued }
   | { kind: "bulk-signed"; signed: SignedModel }
   | { kind: "issued"; recipient: Address; expirationTime: bigint; issuer: Address; txHash: Hex; uid: Hex | null; gasUsed: bigint; fee: bigint }
+  | {
+      kind: "self-relayed";
+      recipient: Address;
+      expirationTime: bigint;
+      issuer: Address;
+      txHash: Hex;
+      uid: Hex | null;
+      gasUsed: bigint;
+      fee: bigint;
+      reimbursedWei: bigint | null;
+    }
   | { kind: "signed"; signed: SignedModel };
 
 type ViewNotice = { kind: "revoked-direct"; txHash: Hex; uid: Hex; gasUsed: bigint; fee: bigint };
@@ -231,7 +251,7 @@ const state = {
   balanceState: "idle" as "idle" | "loading" | "ok" | "error",
   modeTouched: false,
   tab: parseRouteFromHash(location.hash).tab as AppTab,
-  mode: "A" as "A" | "P" | "B",
+  mode: "A" as "A" | "S",
   poolDeadlineSec: POOL_PARAMS.defaultDeadlineWindowSec as number,
   pool: { availability: "loading" } as PoolState,
   donate: {
@@ -743,15 +763,13 @@ function renderIssue(): string {
         value: state.mode,
         balance: state.balance,
         bulk: state.rcpt === "bulk",
-        pool: {
-          enabled: true,
-          disabled: state.pool.availability !== "available",
-          reason: poolUnavailableReason(),
-        },
+        selfRelay: (() => {
+          const e = selfRelayEligibilityNow();
+          return { enabled: true, disabled: !e.ok, reason: e.ok ? undefined : selfRelayBlockText(e.reason) };
+        })(),
       })}
+      ${state.mode === "S" ? renderSelfRelayNote() : ""}
       ${state.rcpt === "bulk" ? `<div id="bulk-mode-notice">${renderBulkModeNotice()}</div>` : ""}
-      ${state.mode === "P" ? renderPoolDeadlineSelect() : ""}
-      ${state.mode === "B" ? renderDeadlineSelect({ id: "sel-deadline", days: state.deadlineDays }) : ""}
 
       ${renderPreSubmit()}
       <div class="actions sticky">
@@ -870,16 +888,14 @@ async function runFeeEstimate() {
 
 /** 実行前の手数料・負担・失敗時挙動の事前表示（設計書 5.3）。 */
 function renderPreSubmit(): string {
-  const pool = state.mode === "P";
-  const signed = state.mode === "B" || pool;
+  const selfRelay = state.mode === "S";
   const bulk = state.rcpt === "bulk";
   const bp = bulk ? bulkParse() : null;
   const bn = bp?.valid.length ?? 0;
-  // 無料枠（寄付プール経由・mode P）は「運営が送信」ではなく、誰でもリレイヤーが送信し寄付プールから払い戻される
-  const payer = pool ? t("presubmit.payerPool") : signed ? t("presubmit.payerSigned") : t("presubmit.payerDirect");
-  const fail = pool ? t("presubmit.onFailPool") : signed ? t("presubmit.onFailSigned") : t("presubmit.onFailDirect");
-  const bulkLine = bulk && bn > 0 ? `<li>${esc(t(signed ? "presubmit.bulkSummarySigned" : "presubmit.bulkSummaryDirect", { n: bn, max: bulkMax() }))}</li>` : "";
-  const estLine = signed ? "" : `<li id="presubmit-est" data-estimate="${presubmitEstimateState()}">${esc(presubmitEstimateText())}</li>`;
+  const payer = selfRelay ? t("pool.selfReimburseNote") : t("presubmit.payerDirect");
+  const fail = t("presubmit.onFailDirect");
+  const bulkLine = bulk && bn > 0 ? `<li>${esc(t("presubmit.bulkSummaryDirect", { n: bn, max: bulkMax() }))}</li>` : "";
+  const estLine = `<li id="presubmit-est" data-estimate="${presubmitEstimateState()}">${esc(presubmitEstimateText())}</li>`;
   return `<div class="presubmit" data-presubmit role="note">
     <p class="presubmit-title">${esc(t("presubmit.title"))}</p>
     <ul>
@@ -953,6 +969,10 @@ function issueAction(): { label: string; disabled: boolean; reason: string; busy
     const block = poolByteLimitBlock(state.mode, evaluateBadgeByteCount(f));
     if (block) return { label, disabled: true, reason: block.reason, busy: false };
   }
+  if (state.mode === "S" && state.account && !wrongNetwork()) {
+    const e = selfRelayEligibilityNow();
+    if (!e.ok) return { label, disabled: true, reason: selfRelayBlockText(e.reason), busy: false };
+  }
   return { label, disabled: false, reason: "", busy: false };
 }
 
@@ -1008,6 +1028,7 @@ function renderIssueOut(out: IssueOut | null): string {
   if (out.kind === "bulk-signed") return renderSignedPanel(out.signed) + renderBulkCheck({ tx: state.bulk.check.tx, busy: state.bulk.check.busy, error: state.bulk.check.error });
   if (out.kind === "bulk-issued") return renderBulkResult(out.result.model);
   if (out.kind === "signed") return renderSignedPanel(out.signed);
+  if (out.kind === "self-relayed") return renderSelfRelayResult(out);
   return `
       <div class="notice notice--ok" role="status" data-result="attest-direct">
         ${icon("i-check", "big")}
@@ -1129,7 +1150,7 @@ function collectIssue(): { f: BadgeData; recipient: Address; expirationTime: big
   };
 }
 
-async function refreshBalance(autoMode = true) {
+async function refreshBalance() {
   if (!state.account) {
     state.balance = null;
     state.balanceState = "idle";
@@ -1144,7 +1165,6 @@ async function refreshBalance(autoMode = true) {
     state.balanceState = "error";
   }
   // 残高 0 なら署名モードを自動選択（ユーザーが手で選んだ後は上書きしない）
-  if (autoMode && state.balance === 0n && !state.modeTouched) state.mode = "B";
 }
 
 let watching: EthereumProvider | null = null;
@@ -1230,7 +1250,7 @@ async function runDirectAttest() {
   try {
     const { account, walletClient } = await requireWallet();
     await checkSchemaOnchain();
-    await refreshBalance(false);
+    await refreshBalance();
     if (state.balance === 0n) throw new AppError("insufficient-funds", `insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。`);
     const data = encodeBadgeData(v.f);
     const request = { schema: BADGE_SCHEMA_UID, data: { recipient: v.recipient, expirationTime: v.expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n } } as const;
@@ -1404,7 +1424,6 @@ function renderBulkField(): string {
 function renderBulkModeNotice(): string {
   const p = bulkParse();
   const n = p.valid.length;
-  if (state.mode === "B") return renderNotice("info", t("bulk.signCountTitle", { n: n || "N" }), esc(t("bulk.signCountBody", { n: n || "N" })), `data-bulk-notice="signed"`);
   return renderNotice("info", t("bulk.directCountTitle"), esc(t("bulk.directCountBody", { n: n || "N" })), `data-bulk-notice="direct"`);
 }
 
@@ -1468,7 +1487,7 @@ async function runBulkDirect() {
   try {
     const { account, walletClient } = await requireWallet();
     await checkSchemaOnchain();
-    await refreshBalance(false);
+    await refreshBalance();
     if (state.balance === 0n) throw new AppError("insufficient-funds", `insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。`);
     const data = encodeBadgeData(v.f);
     const request = {
@@ -1700,12 +1719,231 @@ async function runIssue() {
     }
   }
   if (state.rcpt === "bulk") {
+    if (state.mode === "S") return; // セルフ中継は単件のみ（プールにまとめて発行の関数がない）
     if (state.mode === "A") await runBulkDirect();
     else await runBulkSign();
   } else if (state.mode === "A") await runDirectAttest();
+  else if (state.mode === "S") await runSelfRelayAttest();
   else await runSignDelegated();
 }
 
+
+// ================================================================
+// セルフ中継: 発行者本人が寄付プールへ委任署名を提出し、同じ tx でガス代の払い戻しを受ける
+// ================================================================
+
+function selfRelayEligibilityNow() {
+  const status = state.pool.availability === "error" || state.pool.availability === "loading" ? null : state.pool.status ?? null;
+  const f = issueForm;
+  return evaluateSelfRelayEligibility({
+    status,
+    dataBytes: evaluateBadgeByteCount({ eventName: f.eventName, category: f.category, description: f.description }).bytes,
+    bulk: state.rcpt === "bulk",
+    walletBalanceWei: state.balance,
+  });
+}
+
+function selfRelayBlockText(reason: SelfRelayBlockReason): string {
+  switch (reason) {
+    case "bulk":
+      return t("pool.selfBulkOnly");
+    case "pool-empty":
+      return t("pool.lowBalance");
+    case "daily-exhausted":
+      return t("pool.dailyLimit");
+    case "data-too-long":
+      return t("pool.bytesOverAction");
+    case "wallet-empty":
+      return t("pool.selfWalletEmpty", { unit: NATIVE_SYMBOL });
+    default:
+      return state.pool.availability === "loading" ? t("pool.loading") : t("pool.loadFailed");
+  }
+}
+
+function renderSelfRelayNote(): string {
+  const e = selfRelayEligibilityNow();
+  const partial = e.ok && e.partialWarning ? renderNotice("warn", t("pool.selfPartial"), "") : "";
+  const blocked = !e.ok ? renderNotice("warn", selfRelayBlockText(e.reason), "") : "";
+  return `<div id="self-relay-note"><p class="hint">${esc(t("pool.selfNote"))}</p>${partial}${blocked}</div>`;
+}
+
+function renderSelfRelayResult(out: Extract<IssueOut, { kind: "self-relayed" }>): string {
+  const unit = NATIVE_SYMBOL;
+  const reimb = out.reimbursedWei;
+  const rows =
+    reimb === null
+      ? `<dt>${esc(t("pool.selfReimbursed"))}</dt><dd>${esc(t("pool.selfReimburseMissing"))}</dd>`
+      : `<dt>${esc(t("pool.selfReimbursed"))}</dt><dd data-out="reimbursed">${esc(formatTokenAmount(reimb, 9))} ${unit}</dd>
+            <dt>${esc(t("pool.selfNetCost"))}</dt><dd data-out="net">${esc(formatTokenAmount(netCostWei(out.fee, reimb), 9))} ${unit}</dd>`;
+  return `
+      <div class="notice notice--ok" role="status" data-result="attest-self-relay">
+        ${icon("i-check", "big")}
+        <div><strong>${esc(t("pool.selfDoneTitle"))}</strong>
+          <dl class="kv" style="margin:8px 0">
+            <dt>${esc(t("result.recipient"))}</dt><dd>${renderAddress(out.recipient)}</dd>
+            <dt>${esc(t("result.expiration"))}</dt><dd data-out="expiration">${esc(expirySummary(out.expirationTime))}</dd>
+            <dt>${esc(t("result.issuer"))}</dt><dd>${renderAddress(out.issuer)}</dd>
+            <dt>${esc(t("result.uid"))}</dt><dd class="mono" data-out="uid">${out.uid ?? esc(t("result.uidMissing"))}</dd>
+            <dt>${esc(t("result.transaction"))}</dt><dd class="mono" data-out="tx">${link(txUrl(out.txHash), out.txHash)}</dd>
+            <dt>${esc(t("pool.selfGasPaid"))}</dt><dd data-out="fee">${out.gasUsed} gas ／ ${esc(formatTokenAmount(out.fee, 9))} ${unit}</dd>
+            ${rows}
+          </dl>
+          <p class="hint">${esc(t("pool.selfReimburseNote"))}</p>
+          <div class="actions" style="margin-top:8px">
+            <button class="btn primary" type="button" data-action="view-recipient" data-addr="${out.recipient}">${esc(t("result.viewThisBadge"))}</button>
+            <button class="btn" type="button" data-action="issue-again">${esc(t("result.issueAnother"))}</button>
+          </div>
+        </div>
+      </div>`;
+}
+
+async function readSelfRelayFeePlan() {
+  const [block, gasPrice, priority] = await Promise.all([
+    publicClient.getBlock(),
+    publicClient.getGasPrice(),
+    publicClient.estimateMaxPriorityFeePerGas().catch(() => null),
+  ]);
+  return planSelfRelayFees({
+    baseFeePerGas: block.baseFeePerGas ?? null,
+    gasPrice,
+    networkPriorityFeeWei: priority,
+    effectiveGasPriceCapWei: state.pool.status?.effectiveGasPriceCapWei ?? null,
+  });
+}
+
+async function runSelfRelayAttest() {
+  if (state.rcpt === "bulk") return;
+  const v = collectIssue();
+  if (!v) return;
+  state.issue.busy = true;
+  syncIssue();
+  let idx = 0;
+  let tx: Hex | undefined;
+  const show = (i: number, error = false, err?: unknown) => {
+    idx = i;
+    setIssueOut({ kind: "progress", flow: "issue-self-relay", active: i, error, txHash: tx, err });
+  };
+  show(0);
+  try {
+    const { account, walletClient, provider } = await requireWallet();
+    await checkSchemaOnchain();
+    await refreshBalance();
+    await refreshPoolStatus();
+    const bytes = evaluateBadgeByteCount(v.f).bytes;
+    const elig = evaluateSelfRelayEligibility({
+      status: state.pool.availability === "error" ? null : state.pool.status ?? null,
+      dataBytes: bytes,
+      bulk: false,
+      walletBalanceWei: state.balance,
+    });
+    if (!elig.ok) throw new AppError("tx-failed", selfRelayBlockText(elig.reason));
+
+    const pd = await readProxyDomain(publicClient);
+    state.proxyDomain = pd.domain;
+    if (!pd.typeHashMatches) throw new Error("EIP712Proxy の Attest typehash が想定と一致しません。");
+    if (pd.domain.chainId !== CHAIN_ID) throw new AppError("wrong-network", `proxy ドメインの chainId が ${pd.domain.chainId} です。`);
+    const block = await publicClient.getBlock();
+    const deadline = selfRelayDeadline(block.timestamp);
+    const data = encodeBadgeData(v.f);
+    const message: ProxyAttestMessage = {
+      attester: account,
+      schema: BADGE_SCHEMA_UID,
+      recipient: v.recipient,
+      expirationTime: v.expirationTime,
+      revocable: true,
+      refUID: ZERO_BYTES32,
+      data,
+      value: 0n,
+      deadline,
+    };
+    show(1);
+    const signature = await signTypedDataV4(provider, account, proxyAttestTypedData(pd.domain, message));
+    const recovered = await recoverProxyAttestSigner(pd.domain, message, signature);
+    if (recovered.toLowerCase() !== account.toLowerCase()) throw new Error(`署名の復元アドレス ${recovered} が接続ウォレット ${account} と一致しません。`);
+    const sig = splitSignature(signature);
+    const request = {
+      schema: BADGE_SCHEMA_UID,
+      data: { recipient: v.recipient, expirationTime: v.expirationTime, revocable: true, refUID: ZERO_BYTES32, data, value: 0n },
+      signature: { v: sig.v, r: sig.r, s: sig.s },
+      attester: account,
+      deadline,
+    } as const;
+
+    // 送信前にシミュレーションして、プール側の拒否理由をウォレット確認の前に表示する
+    await publicClient.simulateContract({
+      account,
+      address: OWNERLESS_POOL_ADDRESS,
+      abi: SELF_RELAY_POOL_ABI,
+      functionName: "relayAttestByDelegation",
+      args: [request],
+    });
+    const estimated = await publicClient.estimateContractGas({
+      account,
+      address: OWNERLESS_POOL_ADDRESS,
+      abi: SELF_RELAY_POOL_ABI,
+      functionName: "relayAttestByDelegation",
+      args: [request],
+    });
+    const fees = await readSelfRelayFeePlan();
+    const gas = relayGasLimitWithHeadroom(estimated);
+    if (state.balance !== null && state.balance < gas * fees.maxFeePerGas) {
+      throw new AppError("insufficient-funds", `insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が、立て替えに必要な額に足りません。`);
+    }
+    show(2);
+    const hash = await walletClient.writeContract({
+      account,
+      chain: appChain,
+      address: OWNERLESS_POOL_ADDRESS,
+      abi: SELF_RELAY_POOL_ABI,
+      functionName: "relayAttestByDelegation",
+      args: [request],
+      gas,
+      maxFeePerGas: fees.maxFeePerGas,
+      maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+    });
+    tx = hash;
+    show(3);
+    const receipt = await publicClient.waitForTransactionReceipt({ hash });
+    if (receipt.status !== "success") throw new AppError("tx-failed", `トランザクションが失敗しました: ${hash}`);
+    const relayed = parseAttestationRelayed(receipt.logs, OWNERLESS_POOL_ADDRESS);
+    const uid = relayed?.uid ?? extractEventUid(receipt.logs, ATTESTED_TOPIC0);
+    const fee = receipt.gasUsed * receipt.effectiveGasPrice;
+    state.issue.ack = false;
+    const ack = $("chk-ack") as HTMLInputElement | null;
+    if (ack) ack.checked = false;
+    recordIssuedBadge({
+      uid: uid ?? undefined,
+      issuer: account,
+      recipient: v.recipient,
+      eventName: v.f.eventName,
+      category: v.f.category,
+      description: v.f.description,
+      time: nowSec(),
+      expirationTime: Number(v.expirationTime),
+      delegatedViaProxy: true,
+      txHash: hash,
+    });
+    state.home.loadedFor = null;
+    setIssueOut({
+      kind: "self-relayed",
+      recipient: v.recipient,
+      expirationTime: v.expirationTime,
+      issuer: account,
+      txHash: hash,
+      uid,
+      gasUsed: receipt.gasUsed,
+      fee,
+      reimbursedWei: relayed ? relayed.reimbursedWei : null,
+    });
+    void refreshBalance();
+    void refreshPoolStatus();
+  } catch (err) {
+    show(idx, true, err);
+  } finally {
+    state.issue.busy = false;
+    syncIssue();
+  }
+}
 
 // ================================================================ 閲覧
 
@@ -1979,7 +2217,7 @@ async function runRevoke() {
       if (att.attester.toLowerCase() !== account.toLowerCase()) {
         throw new AppError("not-issuer", `この UID の発行者（EAS 上の attester）は ${att.attester} です。接続中のウォレット ${account} では取り消せません。`);
       }
-      await refreshBalance(false);
+      await refreshBalance();
       if (state.balance === 0n) throw new AppError("insufficient-funds", `insufficient funds: このウォレットのガス代（${NATIVE_SYMBOL}）が 0 です。`);
       const { request } = await publicClient.simulateContract({ account, address: EAS_ADDRESS, abi: easAbi, functionName: "revoke", args: [{ schema: BADGE_SCHEMA_UID, data: { uid, value: 0n } }] });
       show(1);
@@ -2223,11 +2461,6 @@ document.addEventListener("click", (ev) => {
   const act = closest("[data-action]");
   if (act) {
     switch (act.dataset.action) {
-      case "switch-mode":
-        state.mode = "B";
-        state.modeTouched = true;
-        readIssueForm();
-        return render("mode-b");
       case "switch-network":
         if (state.provider) {
           void ensureChain(state.provider)
@@ -2296,7 +2529,7 @@ document.addEventListener("change", (ev) => {
   }
   if (el.name === "mode") {
     readIssueForm();
-    state.mode = el.value === "B" ? "B" : "A";
+    state.mode = el.value === "S" ? "S" : "A";
     state.modeTouched = true;
     invalidateStaleSignedPayload();
     return render(el.id);
@@ -2526,36 +2759,12 @@ document.body.insertAdjacentHTML("afterbegin", ICON_SPRITE);
   const tech = $("tech");
   if (tech) tech.outerHTML = renderTech();
   if (state.tab === "issue") syncIssue();
-  const mode = $("mode-a");
-  if (mode && state.tab === "issue") {
-    // 残高 0 での署名モード自動選択はフォーム側にも反映する
-    const wantB = state.mode === "B";
-    if (wantB !== !!($("mode-b") as HTMLInputElement | null)?.checked) {
-      readIssueForm();
-      render();
-    }
-  }
 })();
 
 
 // ================================================================
 // Phase A: 無料枠ステータス・寄付画面・リレイ待ち・端末内ミュート
 // ================================================================
-
-function poolUnavailableReason(): string | undefined {
-  switch (state.pool.availability) {
-    case "daily-limit":
-      return t("pool.dailyLimit");
-    case "low-balance":
-      return t("pool.lowBalance");
-    case "error":
-      return t("pool.loadFailed");
-    case "loading":
-      return t("pool.loading");
-    default:
-      return undefined;
-  }
-}
 
 async function refreshPoolStatus() {
   try {
@@ -2567,6 +2776,26 @@ async function refreshPoolStatus() {
   }
   const slot = $("pool-status-slot");
   if (slot) slot.innerHTML = renderPoolStatusBanner(state.pool, { showDonateLink: true });
+  // 発行方法の選択肢（P / S）はプール状態で有効・無効が変わるため、状態取得後に描き直す
+  if (state.tab === "issue" && !state.issue.busy) {
+    const group = document.querySelector<HTMLElement>("fieldset.mode-group");
+    if (group) {
+      const e = selfRelayEligibilityNow();
+      const tmp = document.createElement("div");
+      tmp.innerHTML = renderModeSelect({
+        name: "mode",
+        value: state.mode,
+        balance: state.balance,
+        bulk: state.rcpt === "bulk",
+        selfRelay: { enabled: true, disabled: !e.ok, reason: e.ok ? undefined : selfRelayBlockText(e.reason) },
+      });
+      const next = tmp.querySelector("fieldset.mode-group");
+      if (next) group.replaceWith(next);
+    }
+    const note = $("self-relay-note");
+    if (note && state.mode === "S") note.outerHTML = renderSelfRelayNote();
+    syncIssue();
+  }
   const tech = $("tech");
   if (tech) tech.outerHTML = renderTech();
 }

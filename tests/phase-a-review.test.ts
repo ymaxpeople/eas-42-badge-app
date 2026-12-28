@@ -6,7 +6,7 @@ import { ja } from "../src/locales/ja";
 import { en } from "../src/locales/en";
 import { es } from "../src/locales/es";
 import { zhCN } from "../src/locales/zh-CN";
-import { issueActionKeys, poolByteLimitBlock, renderErrorNotice, type IssueMode } from "../src/ui";
+import { issueActionKeys, poolByteLimitBlock, renderErrorNotice } from "../src/ui";
 import { evaluateBadgeByteCount } from "../src/pool";
 
 const DICTS: Record<Lang, unknown> = { ja, en, es, "zh-CN": zhCN };
@@ -110,21 +110,19 @@ describe("i18n: src/ の t(...) が使うキーは 4 言語すべてに存在す
   });
 });
 
-describe("発行ボタン（CTA）: 無料枠モード P", () => {
-  it("mode P は署名系かつ無料枠用のラベルキーを使う（直接発行ラベルに落ちない）", () => {
-    const p = issueActionKeys("P");
-    expect(p.single).toBe("issue.actionPool");
-    expect(p.bulk).toBe("bulk.actionPool");
+describe("発行ボタン（CTA）: セルフ中継モード S", () => {
+  it("mode S はセルフ中継用のラベルキーを使う（直接発行ラベルに落ちない）", () => {
+    const p = issueActionKeys("S");
+    expect(p.single).toBe("pool.selfAction");
     expect(p.single).not.toBe(issueActionKeys("A").single);
-    expect(issueActionKeys("B").single).toBe("issue.actionSigned");
     expect(issueActionKeys("A").single).toBe("issue.actionDirect");
   });
 
-  it("mode P のラベルは 4 言語で解決され、直接発行ラベルと異なる", () => {
+  it("mode S のラベルは 4 言語で解決され、直接発行ラベルと異なる", () => {
     for (const lang of LANGS) {
       setLang(lang, false);
-      for (const k of Object.values(issueActionKeys("P"))) expect(t(k), k + " " + lang).not.toBe(k);
-      expect(t(issueActionKeys("P").single)).not.toBe(t(issueActionKeys("A").single));
+      for (const k of Object.values(issueActionKeys("S"))) expect(t(k), k + " " + lang).not.toBe(k);
+      expect(t(issueActionKeys("S").single)).not.toBe(t(issueActionKeys("A").single));
     }
     setLang("ja", false);
   });
@@ -139,11 +137,11 @@ describe("発行ボタン（CTA）: 無料枠モード P", () => {
   const over = evaluateBadgeByteCount({ eventName: "测试徽章", category: "活动", description: "中".repeat(320) });
   const ok = evaluateBadgeByteCount({ eventName: "42 Chain 勉強会", category: "参加", description: "" });
 
-  it("mode P で 1,024 バイト超過なら disabled と理由（文字を減らす／自己負担の直接発行）を返す", () => {
+  it("mode S で 1,024 バイト超過なら disabled と理由（文字を減らす／自己負担の直接発行）を返す", () => {
     expect(over.level).toBe("over");
     for (const lang of LANGS) {
       setLang(lang, false);
-      const block = poolByteLimitBlock("P", over);
+      const block = poolByteLimitBlock("S", over);
       expect(block?.disabled).toBe(true);
       expect(block?.reason).toBe(t("pool.bytesOverAction"));
       expect(block?.reason).not.toBe("pool.bytesOverAction");
@@ -151,17 +149,17 @@ describe("発行ボタン（CTA）: 無料枠モード P", () => {
     setLang("ja", false);
   });
 
-  it("超過していなければ止めない。直接発行（A）と運営依頼（B）には 1,024 バイト上限を適用しない", () => {
+  it("超過していなければ止めない。直接発行（A）には 1,024 バイト上限を適用しない", () => {
     expect(ok.level).not.toBe("over");
-    expect(poolByteLimitBlock("P", ok)).toBeNull();
-    for (const m of ["A", "B"] as IssueMode[]) expect(poolByteLimitBlock(m, over)).toBeNull();
+    expect(poolByteLimitBlock("S", ok)).toBeNull();
+    expect(poolByteLimitBlock("A", over)).toBeNull();
   });
 });
 
 describe("寄付画面の残高不足エラー", () => {
   const err = new Error("insufficient funds for gas * price + value");
-  it("通常（発行画面）は署名モード切替ボタンを出す", () => {
-    expect(renderErrorNotice(err)).toContain('data-action="switch-mode"');
+  it("通常（発行画面）でも署名モード切替ボタンは出さない（運営依頼モードを廃止したため）", () => {
+    expect(renderErrorNotice(err)).not.toContain('data-action="switch-mode"');
   });
   it("寄付画面では署名モード切替ボタン・署名モード案内を出さず、残高不足の案内だけを出す（メインネットではテストネット Faucet 案内を出さない）", () => {
     for (const lang of LANGS) {
@@ -181,11 +179,12 @@ describe("寄付画面の残高不足エラー", () => {
 
 describe("実行前の確認と取り消しモーダルの文言（ソース回帰）", () => {
   const src = readFileSync(path.resolve(__dirname, "../src/main.ts"), "utf8");
-  it("mode P の実行前確認は専用文言 presubmit.payerPool / onFailPool を使う", () => {
+  it("mode S の実行前確認はセルフ中継用の文言 pool.selfReimburseNote を使い、運営依頼の文言は使わない", () => {
     const start = src.indexOf("function renderPreSubmit(");
     const body = src.slice(start, src.indexOf("// ====", start));
-    expect(body).toContain('t("presubmit.payerPool")');
-    expect(body).toContain('t("presubmit.onFailPool")');
+    expect(body).toContain('t("pool.selfReimburseNote")');
+    expect(body).not.toContain('t("presubmit.payerSigned")');
+    expect(body).not.toContain('t("presubmit.payerPool")');
     for (const lang of LANGS) {
       setLang(lang, false);
       expect(t("presubmit.payerPool")).not.toBe(t("presubmit.payerSigned"));
