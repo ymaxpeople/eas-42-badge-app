@@ -2,21 +2,23 @@ import { readFileSync } from "node:fs";
 import {
   createPublicClient,
   createWalletClient,
+  defineChain,
   formatEther,
   getAddress,
   hashDomain,
   http,
   type Address,
+  type Chain,
   type Hex,
   type PublicClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { easAbi, proxyAbi } from "../src/abi";
 import {
-  BADGE_SCHEMA_UID,
-  TESTNET_EAS_ADDRESS,
-  TESTNET_EIP712_PROXY_ADDRESS,
+  MAINNET_CHAIN_ID,
+  MAINNET_CONFIG,
   TESTNET_CHAIN_ID,
+  TESTNET_CONFIG,
   testnetChain,
 } from "../src/chain";
 import {
@@ -37,6 +39,96 @@ import {
 } from "../src/eip712";
 import { decodeBadgeData } from "../src/schema";
 import { BLOCK_GAS_LIMIT, maxBatchFor } from "../src/bulk";
+
+/**
+ * リレイヤーが対応するネットワーク（ペイロードの domain.chainId から決める）。
+ * - 421018: 42 Chain メインネット（通貨 42）
+ * - 421018001: 42 Chain テストネット（通貨 TEST42）
+ */
+export type RelayNetwork = {
+  network: "mainnet" | "testnet";
+  chainId: number;
+  label: string;
+  nativeSymbol: "42" | "TEST42";
+  defaultRpcUrl: string;
+  easAddress: Address;
+  eip712ProxyAddress: Address;
+  badgeSchemaUid: Hex;
+  chain: Chain;
+};
+
+export const mainnetChain: Chain = defineChain({
+  id: MAINNET_CHAIN_ID,
+  name: MAINNET_CONFIG.chainName,
+  nativeCurrency: { name: MAINNET_CONFIG.nativeName, symbol: MAINNET_CONFIG.nativeSymbol, decimals: 18 },
+  rpcUrls: { default: { http: [...MAINNET_CONFIG.rpcUrls] } },
+  blockExplorers: { default: { name: MAINNET_CONFIG.explorerName, url: MAINNET_CONFIG.explorerUrl } },
+});
+
+export const RELAY_MAINNET: RelayNetwork = {
+  network: "mainnet",
+  chainId: MAINNET_CHAIN_ID,
+  label: "42 Chain メインネット",
+  nativeSymbol: MAINNET_CONFIG.nativeSymbol,
+  defaultRpcUrl: MAINNET_CONFIG.rpcUrls[0],
+  easAddress: MAINNET_CONFIG.eas,
+  eip712ProxyAddress: MAINNET_CONFIG.eip712Proxy,
+  badgeSchemaUid: MAINNET_CONFIG.eventSchemaUid,
+  chain: mainnetChain,
+};
+
+export const RELAY_TESTNET: RelayNetwork = {
+  network: "testnet",
+  chainId: TESTNET_CHAIN_ID,
+  label: "42 Chain テストネット",
+  nativeSymbol: TESTNET_CONFIG.nativeSymbol,
+  defaultRpcUrl: TESTNET_CONFIG.rpcUrls[0],
+  easAddress: TESTNET_CONFIG.eas,
+  eip712ProxyAddress: TESTNET_CONFIG.eip712Proxy,
+  badgeSchemaUid: TESTNET_CONFIG.eventSchemaUid,
+  chain: testnetChain,
+};
+
+export const SUPPORTED_RELAY_CHAIN_IDS = [MAINNET_CHAIN_ID, TESTNET_CHAIN_ID] as const;
+
+/** chainId からネットワーク設定を返す。未対応なら null。 */
+export function relayNetworkForChainId(chainId: number): RelayNetwork | null {
+  if (chainId === MAINNET_CHAIN_ID) return RELAY_MAINNET;
+  if (chainId === TESTNET_CHAIN_ID) return RELAY_TESTNET;
+  return null;
+}
+
+export function unsupportedChainIdMessage(chainId: number): string {
+  return `未対応の chainId ${chainId} です（対応: ${MAINNET_CHAIN_ID} = 42 Chain メインネット / ${TESTNET_CHAIN_ID} = 42 Chain テストネット）`;
+}
+
+/** ペイロードの domain.chainId からネットワーク設定を返す。未対応なら例外。 */
+export function relayNetworkForPayload(p: AnyPayload): RelayNetwork {
+  const chainId = p.payload.domain.chainId;
+  const net = relayNetworkForChainId(chainId);
+  if (!net) throw new Error(unsupportedChainIdMessage(chainId));
+  return net;
+}
+
+/**
+ * 送信時に使うリレイヤー鍵ファイルを決める（--dry-run では呼ばない）。
+ * - RELAYER_KEY_FILE があればそれを使う。
+ * - テストネット（421018001）かつローカル以外の RPC のときだけ、既定のテストネット用鍵ファイルがあればそれを使う（従来どおり）。
+ * - メインネット（421018）では既定のテストネット用鍵ファイルへ絶対にフォールバックしない（RELAYER_KEY_FILE 必須）。
+ */
+export function resolveRelayerKeyFile(args: {
+  chainId: number;
+  rpcUrl: string;
+  envKeyFile?: string;
+  defaultTestnetKeyFile: string;
+  defaultTestnetKeyExists: boolean;
+}): string | undefined {
+  if (args.envKeyFile) return args.envKeyFile;
+  if (args.chainId === TESTNET_CHAIN_ID && !isLocalRpc(args.rpcUrl) && args.defaultTestnetKeyExists) {
+    return args.defaultTestnetKeyFile;
+  }
+  return undefined;
+}
 
 export const ATTESTED_TOPIC0 = "0x8bf46bf4cfd674fa735a3d63ec1c9ad4153f033c290341f3a588b75685141b35";
 export const REVOKED_TOPIC0 = "0xf930a6e2523c9cc298691873087a740550b8fc85a0680830414c148ed927f615";
@@ -86,7 +178,7 @@ const DOMAIN_TYPES = {
   ],
 } as const;
 
-/** 発行・取り消し共通の検証（読み取りのみ）。 */
+/** 発行・取り消し共通の検証（読み取りのみ）。ネットワークはペイロードの domain.chainId で決める。 */
 async function verifyCommon(
   domain: ProxyDomain,
   schema: Hex,
@@ -94,37 +186,54 @@ async function verifyCommon(
   deadline: bigint,
   client: PublicClient,
   errors: string[],
-): Promise<{ localSep: Hex; onSep: Hex }> {
-  const chainId = await client.getChainId();
-  if (chainId !== TESTNET_CHAIN_ID) errors.push(`RPC の chainId が ${chainId}（想定 ${TESTNET_CHAIN_ID}）`);
-  if (domain.chainId !== TESTNET_CHAIN_ID) errors.push(`ペイロードの chainId が ${domain.chainId}（想定 ${TESTNET_CHAIN_ID}）`);
-  if (getAddress(domain.verifyingContract) !== getAddress(TESTNET_EIP712_PROXY_ADDRESS)) {
-    errors.push(`domain.verifyingContract が EIP712Proxy ${TESTNET_EIP712_PROXY_ADDRESS} ではありません`);
-  }
-  if (schema.toLowerCase() !== BADGE_SCHEMA_UID.toLowerCase()) {
-    errors.push(`schema がバッジスキーマ ${BADGE_SCHEMA_UID} ではありません`);
-  }
-  const [[, onName, onVersion, onChainId, onContract], onSep] = await Promise.all([
-    client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "eip712Domain" }),
-    client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getDomainSeparator" }),
-  ]);
-  if (domain.name !== onName) errors.push(`domain.name "${domain.name}" がオンチェーン "${onName}" と異なります`);
-  if (domain.version !== onVersion) errors.push(`domain.version "${domain.version}" がオンチェーン "${onVersion}" と異なります`);
-  if (domain.chainId !== Number(onChainId)) errors.push(`domain.chainId がオンチェーン ${onChainId} と異なります`);
-  if (getAddress(domain.verifyingContract) !== getAddress(onContract)) {
-    errors.push("domain.verifyingContract がオンチェーンの proxy と異なります");
-  }
+): Promise<{ localSep: Hex; onSep: Hex; net: RelayNetwork | null }> {
   const localSep = hashDomain({
     domain: { name: domain.name, version: domain.version, chainId: BigInt(domain.chainId), verifyingContract: domain.verifyingContract },
     types: DOMAIN_TYPES,
   });
-  if (localSep.toLowerCase() !== onSep.toLowerCase()) errors.push("ドメインセパレータがオンチェーンと一致しません");
+  const zeroSep = ("0x" + "00".repeat(32)) as Hex;
+  const net = relayNetworkForChainId(domain.chainId);
+  const chainId = await client.getChainId();
+  if (!net) {
+    errors.push(unsupportedChainIdMessage(domain.chainId));
+    if (chainId !== domain.chainId) errors.push(`RPC の chainId が ${chainId} で、ペイロードの chainId ${domain.chainId} と一致しません`);
+    return { localSep, onSep: zeroSep, net: null };
+  }
+  if (chainId !== domain.chainId) {
+    const rpcNet = relayNetworkForChainId(chainId);
+    errors.push(
+      `RPC の chainId が ${chainId}${rpcNet ? `（${rpcNet.label}）` : ""} で、ペイロードの chainId ${domain.chainId}（${net.label}）と一致しません（ネットワークの取り違え）`,
+    );
+  }
+  if (getAddress(domain.verifyingContract) !== getAddress(net.eip712ProxyAddress)) {
+    errors.push(`domain.verifyingContract が ${net.label} の EIP712Proxy ${net.eip712ProxyAddress} ではありません`);
+  }
+  if (schema.toLowerCase() !== net.badgeSchemaUid.toLowerCase()) {
+    errors.push(`schema が ${net.label} のバッジスキーマ ${net.badgeSchemaUid} ではありません`);
+  }
+  let onSep = zeroSep;
+  try {
+    const [[, onName, onVersion, onChainId, onContract], sep] = await Promise.all([
+      client.readContract({ address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "eip712Domain" }),
+      client.readContract({ address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "getDomainSeparator" }),
+    ]);
+    onSep = sep;
+    if (domain.name !== onName) errors.push(`domain.name "${domain.name}" がオンチェーン "${onName}" と異なります`);
+    if (domain.version !== onVersion) errors.push(`domain.version "${domain.version}" がオンチェーン "${onVersion}" と異なります`);
+    if (domain.chainId !== Number(onChainId)) errors.push(`domain.chainId がオンチェーン ${onChainId} と異なります`);
+    if (getAddress(domain.verifyingContract) !== getAddress(onContract)) {
+      errors.push("domain.verifyingContract がオンチェーンの proxy と異なります");
+    }
+    if (localSep.toLowerCase() !== onSep.toLowerCase()) errors.push("ドメインセパレータがオンチェーンと一致しません");
+  } catch (e) {
+    errors.push(`${net.label} の EIP712Proxy ${net.eip712ProxyAddress} からドメインを読めません: ${(e as Error).message.split("\n")[0]}`);
+  }
   if (value !== 0n) errors.push("message.value が 0 ではありません（resolver への送金は未対応）");
   const block = await client.getBlock();
   if (deadline !== 0n && deadline < block.timestamp) {
     errors.push(`署名の有効期限（deadline=${deadline}）を過ぎています（現在 ${block.timestamp}）`);
   }
-  return { localSep, onSep };
+  return { localSep, onSep, net };
 }
 
 /** 発行ペイロードの送信前検証。エラーがあれば送信しない。 */
@@ -165,21 +274,22 @@ export async function verifyRevokePayload(payload: DelegatedRevokePayload, clien
   const warnings: string[] = [];
   const domain = revokePayloadDomain(payload);
   const message = revokePayloadMessage(payload);
-  const { localSep, onSep } = await verifyCommon(domain, message.schema, message.value, message.deadline, client, errors);
+  const { localSep, onSep, net } = await verifyCommon(domain, message.schema, message.value, message.deadline, client, errors);
+  if (!net) return { signer: ZERO_ADDR as Address, digestDomainSeparator: localSep, onchainDomainSeparator: onSep, errors, warnings };
 
   // 対象アテステーションの状態
-  const att = await client.readContract({ address: TESTNET_EAS_ADDRESS, abi: easAbi, functionName: "getAttestation", args: [message.uid] });
+  const att = await client.readContract({ address: net.easAddress, abi: easAbi, functionName: "getAttestation", args: [message.uid] });
   if (att.uid === ("0x" + "00".repeat(32))) {
     errors.push(`UID ${message.uid} のアテステーションが存在しません`);
   } else {
     if (att.schema.toLowerCase() !== message.schema.toLowerCase()) errors.push("対象アテステーションの schema が message.schema と異なります");
     if (!att.revocable) errors.push("このアテステーションは取り消し不可（revocable=false）です");
     if (att.revocationTime !== 0n) errors.push(`すでに取り消し済みです（revocationTime=${att.revocationTime}）`);
-    if (getAddress(att.attester) !== getAddress(TESTNET_EIP712_PROXY_ADDRESS)) {
+    if (getAddress(att.attester) !== getAddress(net.eip712ProxyAddress)) {
       errors.push(`この UID は proxy 経由の発行ではありません（EAS 上の attester=${att.attester}）。発行したウォレット自身が EAS.revoke で取り消してください`);
     }
   }
-  const original = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [message.uid] });
+  const original = await client.readContract({ address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "getAttester", args: [message.uid] });
   if (original === ZERO_ADDR) errors.push("proxy に発行者の記録がありません（proxy 経由で発行された UID ではありません）");
   else if (getAddress(original) !== getAddress(message.revoker)) {
     errors.push(`message.revoker ${message.revoker} が元の発行者 ${original} と一致しません（元の発行者だけが取り消せます）`);
@@ -263,13 +373,19 @@ export type RelayResult = {
 /** legacy tx。ガス価格はその場で取得し、nonce は pending から取り直す（古い値を使い回さない）。 */
 async function sendWithGuards(
   opts: { rpcUrl: string; keyFile: string; maxFee?: number },
+  net: RelayNetwork,
   build: (client: PublicClient, account: ReturnType<typeof loadKeyFromFile>) => Promise<{
     request: { address: Address; abi: typeof proxyAbi; functionName: string; args: unknown[] };
   }>,
 ) {
   const account = loadKeyFromFile(opts.keyFile);
-  const client = createPublicClient({ chain: testnetChain, transport: http(opts.rpcUrl, { timeout: 120_000 }) });
-  const wallet = createWalletClient({ account, chain: testnetChain, transport: http(opts.rpcUrl, { timeout: 120_000 }) });
+  const client = createPublicClient({ chain: net.chain, transport: http(opts.rpcUrl, { timeout: 120_000 }) });
+  const wallet = createWalletClient({ account, chain: net.chain, transport: http(opts.rpcUrl, { timeout: 120_000 }) });
+  // 送信直前にも RPC の chainId がペイロードのネットワークと一致することを確認する（取り違えた RPC へは送らない）。
+  const rpcChainId = await client.getChainId();
+  if (rpcChainId !== net.chainId) {
+    throw new Error(`RPC の chainId が ${rpcChainId} で、ペイロードの chainId ${net.chainId}（${net.label}）と一致しないため送信しません`);
+  }
   const { request } = await build(client, account);
   const gasPrice = await client.getGasPrice();
   const nonce = await client.getTransactionCount({ address: account.address, blockTag: "pending" });
@@ -289,7 +405,7 @@ async function sendWithGuards(
   const maxFee = gasLimit * gasPrice;
   const feeCap = opts.maxFee ?? MAX_FEE_TEST42;
   if (Number(formatEther(maxFee)) > feeCap) {
-    throw new Error(`想定ガス代 ${formatEther(maxFee)} TEST42 が上限 ${feeCap} を超えるため送信しません（--max-fee で明示的に引き上げ可）`);
+    throw new Error(`想定ガス代 ${formatEther(maxFee)} ${net.nativeSymbol} が上限 ${feeCap} を超えるため送信しません（--max-fee で明示的に引き上げ可）`);
   }
   const txHash = await wallet.writeContract({
     ...request,
@@ -310,39 +426,25 @@ export async function submitPayload(
   opts: { rpcUrl: string; keyFile: string; maxFee?: number },
 ): Promise<RelayResult> {
   const message = payloadMessage(payload);
-  const sig = payload.signature;
-  const v = sig.v < 27 ? sig.v + 27 : sig.v;
-  const req = {
-    schema: message.schema,
-    data: {
-      recipient: message.recipient,
-      expirationTime: message.expirationTime,
-      revocable: message.revocable,
-      refUID: message.refUID,
-      data: message.data,
-      value: message.value,
-    },
-    signature: { v, r: sig.r, s: sig.s },
-    attester: message.attester,
-    deadline: message.deadline,
-  } as const;
-  const { account, client, receipt, txHash } = await sendWithGuards(opts, async (client, account) => {
+  const net = networkForDomainChainId(payloadDomain(payload).chainId);
+  const req = attestRequest(payload);
+  const { account, client, receipt, txHash } = await sendWithGuards(opts, net, async (client, account) => {
     const sim = await client.simulateContract({
       account,
-      address: TESTNET_EIP712_PROXY_ADDRESS,
+      address: net.eip712ProxyAddress,
       abi: proxyAbi,
       functionName: "attestByDelegation",
       args: [req],
     });
-    return { request: { address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "attestByDelegation", args: [...sim.request.args] as unknown[] } };
+    return { request: { address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "attestByDelegation", args: [...sim.request.args] as unknown[] } };
   });
   let uid: Hex | null = null;
   for (const l of receipt.logs) {
-    if (l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0) uid = l.data;
+    if (l.address.toLowerCase() === net.easAddress.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0) uid = l.data;
   }
   let issuer = message.attester;
   if (uid) {
-    issuer = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uid] });
+    issuer = await client.readContract({ address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "getAttester", args: [uid] });
   }
   return {
     kind: "attest",
@@ -363,27 +465,20 @@ export async function submitRevokePayload(
   opts: { rpcUrl: string; keyFile: string; maxFee?: number },
 ): Promise<RelayResult> {
   const message = revokePayloadMessage(payload);
-  const sig = payload.signature;
-  const v = sig.v < 27 ? sig.v + 27 : sig.v;
-  const req = {
-    schema: message.schema,
-    data: { uid: message.uid, value: message.value },
-    signature: { v, r: sig.r, s: sig.s },
-    revoker: message.revoker,
-    deadline: message.deadline,
-  } as const;
-  const { account, receipt, txHash } = await sendWithGuards(opts, async (client, account) => {
+  const net = networkForDomainChainId(revokePayloadDomain(payload).chainId);
+  const req = revokeRequest(payload);
+  const { account, receipt, txHash } = await sendWithGuards(opts, net, async (client, account) => {
     const sim = await client.simulateContract({
       account,
-      address: TESTNET_EIP712_PROXY_ADDRESS,
+      address: net.eip712ProxyAddress,
       abi: proxyAbi,
       functionName: "revokeByDelegation",
       args: [req],
     });
-    return { request: { address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "revokeByDelegation", args: [...sim.request.args] as unknown[] } };
+    return { request: { address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "revokeByDelegation", args: [...sim.request.args] as unknown[] } };
   });
   const revokedLog = receipt.logs.find(
-    (l) => l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase() && l.topics[0] === REVOKED_TOPIC0,
+    (l) => l.address.toLowerCase() === net.easAddress.toLowerCase() && l.topics[0] === REVOKED_TOPIC0,
   );
   return {
     kind: "revoke",
@@ -433,18 +528,19 @@ export async function submitBatchPayload(
   payload: DelegatedAttestBatchPayload,
   opts: { rpcUrl: string; keyFile: string; maxFee?: number },
 ): Promise<BatchRelayResult> {
+  const net = networkForDomainChainId(batchDomain(payload).chainId);
   const req = batchRequest(payload);
-  const { account, client, receipt, txHash } = await sendWithGuards(opts, async (client, account) => {
+  const { account, client, receipt, txHash } = await sendWithGuards(opts, net, async (client, account) => {
     const sim = await client.simulateContract({
       account,
-      address: TESTNET_EIP712_PROXY_ADDRESS,
+      address: net.eip712ProxyAddress,
       abi: proxyAbi,
       functionName: "multiAttestByDelegation",
       args: [[req]],
     });
-    return { request: { address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "multiAttestByDelegation", args: [...sim.request.args] as unknown[] } };
+    return { request: { address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "multiAttestByDelegation", args: [...sim.request.args] as unknown[] } };
   });
-  const logs = receipt.logs.filter((l) => l.address.toLowerCase() === TESTNET_EAS_ADDRESS.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0);
+  const logs = receipt.logs.filter((l) => l.address.toLowerCase() === net.easAddress.toLowerCase() && l.topics[0] === ATTESTED_TOPIC0);
   if (logs.length !== payload.items.length) throw new Error(`Attested ログが ${logs.length} 件です（想定 ${payload.items.length}）`);
   const items: BatchRelayResult["items"] = [];
   for (let i = 0; i < logs.length; i++) {
@@ -452,7 +548,7 @@ export async function submitBatchPayload(
     // 順序の検証: ログの受取人（indexed topic1）が items[i] と一致すること
     const recipientTopic = getAddress(("0x" + logs[i].topics[1]!.slice(26)) as Address);
     if (recipientTopic !== getAddress(payload.items[i].recipient)) throw new Error(`Attested ログ ${i} の受取人が items[${i}] と一致しません`);
-    const issuer = await client.readContract({ address: TESTNET_EIP712_PROXY_ADDRESS, abi: proxyAbi, functionName: "getAttester", args: [uid] });
+    const issuer = await client.readContract({ address: net.eip712ProxyAddress, abi: proxyAbi, functionName: "getAttester", args: [uid] });
     items.push({ recipient: payload.items[i].recipient, uid, issuer });
   }
   return {
@@ -472,6 +568,81 @@ export async function submitAny(p: Exclude<AnyPayload, { kind: "attest-batch" }>
   return p.kind === "attest" ? submitPayload(p.payload, opts) : submitRevokePayload(p.payload, opts);
 }
 
-export function formatFee(wei: bigint): string {
-  return `${formatEther(wei)} TEST42`;
+export function formatFee(wei: bigint, symbol: "42" | "TEST42" = "TEST42"): string {
+  return `${formatEther(wei)} ${symbol}`;
+}
+
+export function networkForDomainChainId(chainId: number): RelayNetwork {
+  const net = relayNetworkForChainId(chainId);
+  if (!net) throw new Error(unsupportedChainIdMessage(chainId));
+  return net;
+}
+
+/** 発行ペイロードを attestByDelegation の引数に変換する。 */
+export function attestRequest(payload: DelegatedAttestPayload) {
+  const message = payloadMessage(payload);
+  const sig = payload.signature;
+  return {
+    schema: message.schema,
+    data: {
+      recipient: message.recipient,
+      expirationTime: message.expirationTime,
+      revocable: message.revocable,
+      refUID: message.refUID,
+      data: message.data,
+      value: message.value,
+    },
+    signature: { v: sig.v < 27 ? sig.v + 27 : sig.v, r: sig.r, s: sig.s },
+    attester: message.attester,
+    deadline: message.deadline,
+  } as const;
+}
+
+/** 取り消しペイロードを revokeByDelegation の引数に変換する。 */
+export function revokeRequest(payload: DelegatedRevokePayload) {
+  const message = revokePayloadMessage(payload);
+  const sig = payload.signature;
+  return {
+    schema: message.schema,
+    data: { uid: message.uid, value: message.value },
+    signature: { v: sig.v < 27 ? sig.v + 27 : sig.v, r: sig.r, s: sig.s },
+    revoker: message.revoker,
+    deadline: message.deadline,
+  } as const;
+}
+
+export const DRY_RUN_SIM_ACCOUNT = "0x000000000000000000000000000000000000dEaD" as const;
+
+/**
+ * --dry-run 用のガス見積もり（読み取りのみ。鍵は使わない）。
+ * 対象は、ペイロードのネットワークの EIP712Proxy。
+ */
+export async function estimateDryRunGas(p: AnyPayload, client: PublicClient): Promise<bigint> {
+  const net = relayNetworkForPayload(p);
+  const account = DRY_RUN_SIM_ACCOUNT;
+  if (p.kind === "attest") {
+    return client.estimateContractGas({
+      account,
+      address: net.eip712ProxyAddress,
+      abi: proxyAbi,
+      functionName: "attestByDelegation",
+      args: [attestRequest(p.payload)],
+    });
+  }
+  if (p.kind === "attest-batch") {
+    return client.estimateContractGas({
+      account,
+      address: net.eip712ProxyAddress,
+      abi: proxyAbi,
+      functionName: "multiAttestByDelegation",
+      args: [[batchRequest(p.payload)]],
+    });
+  }
+  return client.estimateContractGas({
+    account,
+    address: net.eip712ProxyAddress,
+    abi: proxyAbi,
+    functionName: "revokeByDelegation",
+    args: [revokeRequest(p.payload)],
+  });
 }

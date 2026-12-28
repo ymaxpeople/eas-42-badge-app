@@ -91,12 +91,12 @@ anvil フォーク（`--gas-limit 10000000`、実チェーンと同じ状態・�
 npm run relay -- batch-payload.json --dry-run
 # 送信。鍵は RELAYER_KEY_FILE で自分の鍵ファイル（リポジトリの外に置く）を指定する。ローカル以外の RPC は承認が必要
 RELAYER_KEY_FILE=$HOME/keys/relayer.key CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- batch-payload.json --out batch-result.json
-# ガス代の上限（既定 0.05 TEST42 / tx）を変える場合
+# ガス代の上限（既定 0.05 / tx。メインネットは 42、テストネットは TEST42）を変える場合
 CONFIRM_REAL_BROADCAST=USER_APPROVED npm run relay -- batch-payload.json --max-fee 0.08
 ```
 
 - 種別は JSON から自動判定（発行 / まとめて発行 / 取り消し）。まとめて発行は `multiAttestByDelegation` で **N 件を 1 トランザクション**。
-- 既存のガードはそのまま: **chainId が 421018001 でない RPC・ペイロードは拒否**（検証エラー、終了コード 2）、ローカル以外の RPC へは `CONFIRM_REAL_BROADCAST=USER_APPROVED` なしでは送信しない（検証より先、終了コード 3）、送信前に `eth_call` でシミュレーション、nonce とガス価格はその場で取得、1 tx 0.05 TEST42 まで。
+- 既存のガードはそのまま: **ペイロードの chainId が 421018（メインネット）/ 421018001（テストネット）以外なら拒否し、RPC の chainId がペイロードの chainId と一致しない場合も拒否**（検証エラー、終了コード 2）、ローカル以外の RPC へは `CONFIRM_REAL_BROADCAST=USER_APPROVED` なしでは送信しない（検証より先、終了コード 3）、送信前に `eth_call` でシミュレーション、nonce とガス価格はその場で取得、1 tx 0.05（メインネットは 42、テストネットは TEST42）まで。
 - バッチ特有の検証（1 件でも NG なら全体を送信しない）: 件数が動的上限以内か、**全 items の署名者 = `attester`**（すり替え・別人の署名の混入を拒否）、受取人の重複・ゼロアドレス、署名の使い回し、`expirationTime` が過去でないか、`deadline` 切れ、data がスキーマでデコードできるか、`value = 0`。
   ガスリミットは見積もり +20% だが、ブロックガス上限の 99% で頭打ち（上限を超える tx 自体が拒否されるため）。
 - 送信後は `Attested` ログの受取人が `items` の順と一致することを確認し、各 UID の `proxy.getAttester(uid)` を読んで表示します（`--out` で JSON 保存）。

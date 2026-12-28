@@ -154,13 +154,14 @@ RELAYER_KEY_FILE=$HOME/keys/relayer.key CONFIRM_REAL_BROADCAST=USER_APPROVED npm
 
 - 鍵は **環境変数 `RELAYER_KEY_FILE` が指すファイル**から読みます（コード・引数・ログには出しません。`*.key` / `secrets/` / `payload*.json` は `.gitignore` 済み）。
 - **発行ペイロード**（`type: eas-42-eip712proxy-delegated-attest`）と **取り消しペイロード**（`type: eas-42-eip712proxy-delegated-revoke`）のどちらも、同じコマンドで送信します（種別は JSON から自動判定）。
-- 送信前に必ず検証します（読み取りのみ）: chainId、proxy アドレス、ドメイン（name/version/セパレータをオンチェーンと照合）、スキーマ UID、deadline、署名者の復元。
+- 対応ネットワークはペイロードの `domain.chainId` で決まります（`421018` = メインネット / `421018001` = テストネット。それ以外は拒否）。
+- 送信前に必ず検証します（読み取りのみ）: chainId（RPC とペイロードの一致を含む）、proxy アドレス、ドメイン（name/version/セパレータをオンチェーンと照合）、スキーマ UID、deadline、署名者の復元。
   発行は署名者 = `message.attester`・データがスキーマでデコードできること・`expirationTime` が未来であること。
   取り消しは Revoke の typehash、対象 UID が存在し未取り消しであること、**`proxy.getAttester(uid)` = 署名者（元の発行者のみ）**。1 つでも NG なら送信しません。
 - **ローカル（127.0.0.1 / localhost）以外の RPC へは、`CONFIRM_REAL_BROADCAST=USER_APPROVED` がないと送信しません。** このガードは検証より**先に**評価され（承認なしなら RPC を叩く前に終了コード 3）、
-  既定の RPC はテストネットなので、実テストネットに送るには必ずユーザーの承認が必要です。
-- 送信は 毎回 `eth_call` でシミュレーション → ガス価格をその場で取得 → nonce を pending から取得 → ガス見積もり +20% → legacy tx。1 tx あたりの上限は 0.05 TEST42。
-- **まとめて発行ペイロード**（`type: eas-42-eip712proxy-delegated-attest-batch`）も同じコマンドで送れます（`multiAttestByDelegation`、N 件を 1 tx）。`--dry-run`（検証 + ガス見積もり、鍵は読まない）、`--max-fee <TEST42>`、`--out <file>`（結果 JSON）。テストネットで `RELAYER_KEY_FILE` 未指定のときは、開発環境の既定パスにある鍵ファイルがあればそれを使いますが、ほかの環境には存在しないため、**`RELAYER_KEY_FILE` で自分の鍵ファイルを指定してください**（表示されるのはリレイヤーのアドレスのみ）。詳細は [`docs/BULK.md`](docs/BULK.md)。
+  `RPC_URL` を省略したときの既定の RPC はペイロードのネットワークに合わせます（メインネット 421018 なら `https://evm.infinitedrive.xyz`、テストネット 421018001 なら `https://evm-rpc-testnet.infinitedrive.xyz`）。実チェーンに送るには必ずユーザーの承認が必要です。
+- 送信は 毎回 `eth_call` でシミュレーション → ガス価格をその場で取得 → nonce を pending から取得 → ガス見積もり +20% → legacy tx。1 tx あたりの上限は 0.05（メインネットは 42、テストネットは TEST42）。
+- **まとめて発行ペイロード**（`type: eas-42-eip712proxy-delegated-attest-batch`）も同じコマンドで送れます（`multiAttestByDelegation`、N 件を 1 tx）。`--dry-run`（検証 + ガス見積もり、鍵は読まない）、`--max-fee <TEST42>`、`--out <file>`（結果 JSON）。テストネットで `RELAYER_KEY_FILE` 未指定のときは、開発環境の既定パスにある鍵ファイルがあればそれを使いますが、ほかの環境には存在しないため、**`RELAYER_KEY_FILE` で自分の鍵ファイルを指定してください**（表示されるのはリレイヤーのアドレスのみ）。メインネットでは既定の鍵ファイルへフォールバックせず、送信時は `RELAYER_KEY_FILE` が必須です。詳細は [`docs/BULK.md`](docs/BULK.md)。
 - 出力: tx ハッシュ、UID、発行者／取り消し者、リレイヤーのアドレス、ガス代。
 - `RPC_URL` で RPC を変更できます（例: anvil フォーク `http://127.0.0.1:8545`）。
 
