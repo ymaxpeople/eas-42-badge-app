@@ -158,21 +158,21 @@ describe("renderBadgeCard", () => {
 });
 
 describe("renderModeSelect", () => {
-  it("残高 0 のとき署名側に「おすすめ」属性。直接を選んでいるとヒントを出す", () => {
+  it("残高 0 のときガス代が必要であるヒントを出す", () => {
     const zeroA = renderModeSelect({ name: "mode", value: "A", balance: 0n });
-    expect(zeroA).toContain(`data-recommended="true"`);
     expect(zeroA).toContain("ガス代（42）がありません");
-    const zeroB = renderModeSelect({ name: "mode", value: "B", balance: 0n });
-    expect(zeroB).toContain(`data-recommended="true"`);
-    expect(zeroB).not.toContain("ガス代（42）がありません");
+    expect(zeroA).not.toContain("署名モード");
     const rich = renderModeSelect({ name: "mode", value: "A", balance: 10n ** 18n });
-    expect(rich).not.toContain("data-recommended");
-    expect(renderModeSelect({ name: "mode", value: "A", balance: null })).not.toContain("data-recommended");
+    expect(rich).not.toContain("ガス代（42）がありません");
   });
-  it("id は #mode-a / #mode-b、選択は checked、内部名称（A/B・EIP712Proxy）は見出しに出さない", () => {
-    const h = renderModeSelect({ name: "mode", value: "B", balance: null });
+  it("発行方法は「直接発行」と「寄付プール経由（セルフ中継）」の 2 択だけ。運営依頼（B）と無料枠署名（P）は出さない", () => {
+    const h = renderModeSelect({ name: "mode", value: "S", balance: null, selfRelay: { enabled: true, disabled: false } });
     expect(h).toMatch(/id="mode-a"[^>]*value="A"/);
-    expect(h).toMatch(/id="mode-b"[^>]*value="B"[^>]*checked/);
+    expect(h).toMatch(/id="mode-s"[^>]*value="S"[^>]*checked/);
+    expect((h.match(/name="mode"/g) ?? []).length).toBe(2);
+    expect(h).not.toContain('value="B"');
+    expect(h).not.toContain('value="P"');
+    expect(h).not.toContain("運営");
     expect(h).not.toContain("EIP712Proxy");
     expect(h).not.toContain("リレイヤー");
   });
@@ -250,10 +250,10 @@ describe("friendlyError（AppError のコードで分類。文言の正規表現
     expect(friendlyError(new AppError("accounts-rejected", "x")).body).toBe("アカウントが拒否されました。");
     expect(friendlyError(new AppError("not-connected", "x")).body).toBe("ウォレットが接続されていません。");
   });
-  it("生メッセージは details に残り、エスケープされる。switch-mode ボタンが出る", () => {
+  it("生メッセージは details に残り、エスケープされる。署名モード切替ボタンは出さない", () => {
     const h = renderErrorNotice(new Error("insufficient funds <script>"));
     expect(h).toContain(`data-error="true"`);
-    expect(h).toContain(`data-action="switch-mode"`);
+    expect(h).not.toContain(`data-action="switch-mode"`);
     expect(h).toContain("エラーの詳細");
     expect(h).toContain("&lt;script&gt;");
     expect(h).not.toContain("<script>");

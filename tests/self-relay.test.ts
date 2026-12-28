@@ -125,7 +125,7 @@ describe("AttestationRelayed parsing", () => {
 
 describe("self-relay UI option and locales", () => {
   it("renders the self-relay radio and disables it with a reason", () => {
-    const html = renderModeSelect({ name: "mode", value: "S", balance: 1n, pool: { enabled: true, disabled: false }, selfRelay: { enabled: true, disabled: false } });
+    const html = renderModeSelect({ name: "mode", value: "S", balance: 1n, selfRelay: { enabled: true, disabled: false } });
     expect(html).toContain('value="S"');
     expect(html).toContain('id="mode-s"');
     expect(html).toContain("checked");
