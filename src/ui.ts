@@ -256,10 +256,12 @@ export function renderExpiryField(p: { preset: ExpiryPreset; custom: string; mes
 /** 発行方法のラジオカード。取り消しの方法は発行方法で決まる（EAS の仕様）ため、選択肢にはしない（ダイアログの説明文で示す）。bulk=まとめて発行のときは文言を差し替える。 */
 export function renderModeSelect(p: {
   name: "mode";
-  value: "A" | "P" | "B";
+  value: "A" | "P" | "B" | "S";
   balance: bigint | null;
   bulk?: boolean;
   pool?: { enabled: boolean; disabled: boolean; reason?: string };
+  /** セルフ中継（寄付プール経由で自分で送信し、即時払い戻し）の選択肢。 */
+  selfRelay?: { enabled: boolean; disabled: boolean; reason?: string };
 }): string {
   const id = (v: "a" | "p" | "b") => `${p.name}-${v}`;
   const zero = p.balance === 0n;
@@ -272,11 +274,20 @@ export function renderModeSelect(p: {
       ${p.pool.disabled && p.pool.reason ? `<p class="mode-reason">${esc(p.pool.reason)}</p>` : ""}
     </label>`
     : "";
+  const selfOption = p.selfRelay?.enabled
+    ? `<label class="mode${p.selfRelay.disabled ? " mode--disabled" : ""}">
+      <input type="radio" name="${p.name}" id="${p.name}-s" value="S" data-mode="S" ${p.value === "S" ? "checked" : ""}${p.selfRelay.disabled ? " disabled" : ""}>
+      <h3>${esc(t("pool.selfTitle"))}</h3><p>${esc(t("pool.selfDesc"))}</p>
+      <span class="tags"><span class="tag tag--free">${esc(t("pool.selfTag"))}</span></span>
+      ${p.selfRelay.disabled && p.selfRelay.reason ? `<p class="mode-reason">${esc(p.selfRelay.reason)}</p>` : ""}
+    </label>`
+    : "";
   return `<fieldset class="mode-group${p.pool?.enabled ? " mode-group--3" : ""}" aria-label="${esc(t("mode.groupIssue"))}">
     <label class="mode"><input type="radio" name="${p.name}" id="${id("a")}" value="A" data-mode="A" ${p.value === "A" ? "checked" : ""}>
       <h3>${esc(k("mode.issueDirectTitle", "bulk.directTitle"))}</h3><p>${esc(k("mode.issueDirectDesc", "bulk.directDesc"))}</p>
       <span class="tags"><span class="tag tag--need">${esc(t("mode.tagGasNeeded"))}</span></span></label>
     ${poolOption}
+    ${selfOption}
     <label class="mode" ${zero && (!p.pool?.enabled || p.pool.disabled) ? `data-recommended="true" data-recommended-label="${esc(t("common.recommended"))}"` : ""}><input type="radio" name="${p.name}" id="${id("b")}" value="B" data-mode="B" ${p.value === "B" ? "checked" : ""}>
       <h3>${esc(k("mode.issueSignedTitle", "bulk.signedTitle"))}</h3><p>${esc(k("mode.issueSignedDesc", "bulk.signedDesc"))}</p>
       <span class="tags"><span class="tag tag--free">${esc(t("mode.tagGasFree"))}</span><span class="tag tag--wait">${esc(t("mode.tagOperatorWait"))}</span></span></label>
@@ -324,7 +335,7 @@ export function makeSteps(labels: { label: string; subHtml?: string }[], activeI
   }));
 }
 
-export type Flow = "issue-direct" | "issue-signed" | "revoke-direct" | "revoke-signed" | "bulk-direct" | "bulk-signed";
+export type Flow = "issue-direct" | "issue-signed" | "issue-self-relay" | "revoke-direct" | "revoke-signed" | "bulk-direct" | "bulk-signed";
 
 /** フローごとのステップ表（文言は t()）。txHtml は 3 番目のステップに出す Tx リンク。 */
 export function flowSteps(flow: Flow, active: number, error: boolean, txHtml?: string, progress?: { done: number; total: number }): Step[] {
@@ -333,6 +344,8 @@ export function flowSteps(flow: Flow, active: number, error: boolean, txHtml?: s
   const L: { label: string; subHtml?: string }[] =
     flow === "bulk-signed"
       ? [{ label: t("steps.checkContent") }, { label: t("bulk.signStep", { done: progress?.done ?? 0, total: progress?.total ?? 0 }), subHtml: esc(t("bulk.signStepSub")) }, { label: t("steps.buildPayload") }]
+      : flow === "issue-self-relay"
+        ? [{ label: t("steps.checkContent") }, sign, approve, { label: t("steps.confirming"), subHtml: txHtml }]
       : flow === "issue-direct" || flow === "bulk-direct"
       ? [{ label: t("steps.checkContent") }, approve, { label: t("steps.sending"), subHtml: txHtml }, { label: t("steps.confirming") }]
       : flow === "issue-signed"
@@ -681,13 +694,16 @@ export function renderByteCounter(st: ByteCountStatus, directMode: boolean): str
 
 // ---------------------------------------------------------------- Phase A レビュー修正: 発行ボタン（CTA）のラベルキーと無料枠のバイト上限ガード
 
-export type IssueMode = "A" | "P" | "B";
+export type IssueMode = "A" | "P" | "B" | "S";
 
 /**
  * 発行ボタンのラベルに使う辞書キー。
  * mode B（署名して運営に依頼）と mode P（署名して寄付プールの無料枠で送信）はどちらも署名系だが、P は無料枠用の文言を使う。
  */
 export function issueActionKeys(mode: IssueMode): { single: string; bulk: string; connect: string; switchNet: string } {
+  if (mode === "S") {
+    return { single: "pool.selfAction", bulk: "pool.selfAction", connect: "issue.actionConnectDirect", switchNet: "issue.actionSwitchDirect" };
+  }
   if (mode === "P") {
     return { single: "issue.actionPool", bulk: "bulk.actionPool", connect: "issue.actionConnectPool", switchNet: "issue.actionSwitchPool" };
   }
@@ -699,6 +715,6 @@ export function issueActionKeys(mode: IssueMode): { single: string; bulk: string
 
 /** 無料枠（mode P）で data が 1,024 バイトを超えるときは、署名前にボタンを無効にして理由を返す。それ以外は null。 */
 export function poolByteLimitBlock(mode: IssueMode, bytes: Pick<ByteCountStatus, "level">): { disabled: true; reason: string } | null {
-  if (mode === "P" && bytes.level === "over") return { disabled: true, reason: t("pool.bytesOverAction") };
+  if ((mode === "P" || mode === "S") && bytes.level === "over") return { disabled: true, reason: t("pool.bytesOverAction") };
   return null;
 }
